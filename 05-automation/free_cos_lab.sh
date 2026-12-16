@@ -23,11 +23,13 @@ REGION=${LAB_REGION:-ap-guangzhou}
 WAIT_MAX=${LAB_WAIT:-720}          # 审计事件延迟 5-10 分钟，最多等 12 分钟
 DRY=0
 KEEP=0
+USER_FILTER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --keep) KEEP=1 ;;
     --wait) shift; WAIT_MAX=$1 ;;
+    --user) shift; USER_FILTER=$1 ;;          # 只看某个身份的事件，默认全部
     *) echo "未知参数：$1"; exit 2 ;;
   esac
   shift
@@ -43,12 +45,21 @@ JQ_MAP='
 def parsed: if type=="string" then (fromjson? // {}) else . end;
 def firstres: (.Resources // {}) | if type=="array" then (.[0] // {}) else . end;
 .Events[]?
+| select($user == "" or ((.Username // "") == $user))
 | (.CloudAuditEvent | parsed) as $c
+| firstres as $r
+| ((.EventSource // $c.eventSource // "") | tostring) as $es
+| (if $es == "" then "" else ($es | split(".")[0] | ascii_downcase) end) as $svc0
+| (($r.ResourceType // $c.resourceType // "*") | tostring) as $rt0
+| (if $svc0 == "" then ($rt0 | ascii_downcase) else $svc0 end) as $svc
+| (if $svc == "cos" then "bucket" else $rt0 end) as $rt
+| (($r.ResourceName // $c.resourceName // "") | tostring) as $rid0
+| (if $svc == "cos" and ($rid0 | contains("/")) then ($rid0 | split("/") | last) else $rid0 end) as $rid
 | {
     eventName:    ((.EventName // $c.eventName // "") | tostring),
-    eventSource:  ((.EventSource // $c.eventSource // "") | tostring | split(".")[0] | ascii_downcase),
-    resourceType: ((firstres.ResourceType // $c.resourceType // "*") | tostring),
-    resourceId:   ((firstres.ResourceName // $c.resourceName // "") | tostring),
+    eventSource:  $svc,
+    resourceType: $rt,
+    resourceId:   $rid,
     region:       ((.ResourceRegion // $c.eventRegion // "") | tostring),
     errorCode:    (if (($c.apiErrorMessage // "") | tostring) != "" then ($c.apiErrorMessage | tostring)
                    elif ((.ErrorCode // 0) | tostring) != "0" then ("ERR_" + (.ErrorCode | tostring))
@@ -66,7 +77,7 @@ cleanup() {
   # 前置检查就挂了的话，账号里什么都没有，别去删不存在的桶
   [ -n "$BUCKET" ] || return 0
   if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ]; then
-    [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos delete_bucket --bucket %s --force --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
+    [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos delete_bucket --bucket %s --force true --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
     return 0
   fi
   say "清理（这一步才是「不花钱」的关键）"
@@ -74,14 +85,14 @@ cleanup() {
     tccli cos delete --bucket "$BUCKET" --cos_key "$f" --region "$REGION" >/dev/null 2>&1 \
       && ok "删除对象 $f" || true
   done
-  if tccli cos delete_bucket --bucket "$BUCKET" --force --region "$REGION" >/dev/null 2>/tmp/lab.del; then
+  if tccli cos delete_bucket --bucket "$BUCKET" --force true --region "$REGION" >/dev/null 2>/tmp/lab.del; then
     ok "删除桶 $BUCKET"
     rm -f "$BUCKET_FILE"
   else
     bad "删除桶失败，原因："
     sed 's/^/      /' /tmp/lab.del | head -3
     printf '      残留对象：tccli cos list --bucket %s --region %s\n' "$BUCKET" "$REGION"
-    printf '      手动清桶：tccli cos delete_bucket --bucket %s --force --region %s\n' "$BUCKET" "$REGION"
+    printf '      手动清桶：tccli cos delete_bucket --bucket %s --force true --region %s\n' "$BUCKET" "$REGION"
   fi
 }
 trap cleanup EXIT INT TERM
@@ -168,7 +179,7 @@ END=$(date +%s); START=$((END-7200))
 : > "$AUDIT"
 waited=0
 if [ "$DRY" = "1" ]; then
-  jq -c "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
+  jq -c --arg user "$USER_FILTER" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
   ok "从夹具映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
 else
   while [ "$waited" -lt "$WAIT_MAX" ]; do
@@ -183,7 +194,7 @@ else
           --MaxResults 50 --region "$REGION" $AUDIT_ARGS \
           > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
       fi
-      jq -c "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
+      jq -c --arg user "$USER_FILTER" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
       TOKEN=$(jq -r '.NextToken // empty' "$ROOT/data/.page.json" 2>/dev/null || true)
       [ -z "$TOKEN" ] && break
     done
@@ -195,6 +206,13 @@ else
     sleep 60; waited=$((waited+60))
   done
   [ "$waited" -ge "$WAIT_MAX" ] && bad "等满了还没抓到；审计通常 5-10 分钟，可加大 --wait 秒数重跑"
+fi
+
+# 轮询会把同一段时间的事件反复拉回来，先去重再倒推，否则"次数"全是假的
+if [ -s "$AUDIT" ]; then
+  jq -s 'unique_by([.eventName,.eventTime,.resourceId])|.[]' -c "$AUDIT" > "$AUDIT.dedup" \
+    && mv "$AUDIT.dedup" "$AUDIT"
+  ok "去重后 ${USER_FILTER:-全部身份} 共 $(wc -l < "$AUDIT" | tr -d ' ') 条"
 fi
 
 say "5/6 倒推 + 门禁"

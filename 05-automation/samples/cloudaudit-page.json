@@ -13,7 +13,10 @@
       "ResourceRegion": "ap-guangzhou",
       "AccountID": 100019669372,
       "SourceIPAddress": "223.73.1.150",
-      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
+      "Resources": {
+        "ResourceType": "bucket",
+        "ResourceName": "sysops-lab-demo-1312833792"
+      }
     },
     {
       "EventId": "",
@@ -24,7 +27,10 @@
       "EventName": "PutObject",
       "EventSource": "cos.ap-guangzhou.api.tencentyun.com/",
       "ResourceRegion": "ap-guangzhou",
-      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
+      "Resources": {
+        "ResourceType": "bucket",
+        "ResourceName": "sysops-lab-demo-1312833792"
+      }
     },
     {
       "EventId": "",
@@ -35,7 +41,10 @@
       "EventName": "GetObject",
       "EventSource": "cos.ap-guangzhou.api.tencentyun.com/",
       "ResourceRegion": "ap-guangzhou",
-      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
+      "Resources": {
+        "ResourceType": "bucket",
+        "ResourceName": "sysops-lab-demo-1312833792"
+      }
     },
     {
       "EventId": "",
@@ -56,6 +65,31 @@
       "CloudAuditEvent": "{\"errorCode\":\"0\",\"apiErrorMessage\":\"\",\"actionType\":\"Read\",\"eventName\":\"ListPolicies\",\"eventSource\":\"cam.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"cam\",\"resourceName\":\"\",\"eventTime\":1797443250}",
       "ErrorCode": 0,
       "EventName": "ListPolicies",
+      "EventSource": "cam.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "",
+      "Resources": []
+    },
+    {
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443310",
+      "CloudAuditEvent": "{\"errorCode\": \"0\", \"apiErrorMessage\": \"\", \"actionType\": \"Write\", \"eventName\": \"PutBucket\", \"eventSource\": \"\", \"resourceType\": \"cos\", \"resourceName\": \"prefix//1312833792/sysops-lab-demo-1312833792\", \"eventTime\": 1797443310}",
+      "ErrorCode": 0,
+      "EventName": "PutBucket",
+      "EventSource": "",
+      "ResourceRegion": "ap-guangzhou",
+      "Resources": {
+        "ResourceType": "cos",
+        "ResourceName": "prefix//1312833792/sysops-lab-demo-1312833792"
+      }
+    },
+    {
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443370",
+      "CloudAuditEvent": "{\"errorCode\": \"ResourceNotFound.OrganizationNotExist\", \"apiErrorMessage\": \"ResourceNotFound.OrganizationNotExist\", \"actionType\": \"Read\", \"eventName\": \"DescribeOrganizationSubAccountPolicies\", \"eventSource\": \"cam.ap-guangzhou.api.tencentyun.com/\", \"resourceType\": \"cam\", \"resourceName\": \"\", \"eventTime\": 1797443370}",
+      "ErrorCode": 0,
+      "EventName": "DescribeOrganizationSubAccountPolicies",
       "EventSource": "cam.ap-guangzhou.api.tencentyun.com/",
       "ResourceRegion": "",
       "Resources": []

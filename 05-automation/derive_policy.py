@@ -61,6 +61,19 @@ def action_of(ev: dict) -> str:
     return f"{svc}:{name}" if svc and name else name
 
 
+PERM_TOKENS = ("UnauthorizedOperation", "AuthFailure", "Forbidden",
+               "AccessDenied", "NotAuthorized", "InvalidCredential")
+
+
+def is_perm_error(code: str) -> bool:
+    """区分"没有权限"和"资源不存在"。
+
+    真实云审计里 ResourceNotFound.OrganizationNotExist 这类码占绝大多数，
+    把它算进权限缺口会导致策略被"补"上一堆根本不需要的只读动作。
+    """
+    return any(tok.lower() in code.lower() for tok in PERM_TOKENS)
+
+
 def is_read(ev: dict) -> bool:
     if "isRead" in ev:
         return bool(ev["isRead"])
@@ -78,6 +91,7 @@ def derive(events: list[dict]) -> dict:
     read_actions: set[str] = set()
     write_res: dict[str, set[str]] = defaultdict(set)
     denied: list[dict] = []
+    errored: list[dict] = []
     escalation_seen: list[str] = []
 
     for ev in events:
@@ -86,13 +100,17 @@ def derive(events: list[dict]) -> dict:
             continue
         code = str(ev.get("errorCode") or "").strip()
         # 只要这次调用报过错，它就不能用来证明"我需要这个权限"。
-        # 真实云审计的码形如 AuthFailure.UnauthorizedOperation / ERR_4100，不可能穷举。
+        # 但错有两种，混在一起会得出错误结论（ResourceNotFound 不是权限问题）：
         if code:
-            denied.append({"action": act, "resource": ev.get("resourceId", ""),
-                           "code": code, "time": ev.get("eventTime", "")})
-            if act in PRIV_ESCALATION:
-                escalation_seen.append(act)
-            continue  # 被拒的调用不能证明「需要」，只能证明「有人试过」
+            item = {"action": act, "resource": ev.get("resourceId", ""),
+                    "code": code, "time": ev.get("eventTime", "")}
+            if is_perm_error(code):
+                denied.append(item)          # 缺口 or 试探提权
+                if act in PRIV_ESCALATION:
+                    escalation_seen.append(act)
+            else:
+                errored.append(item)         # 业务错误：查了个不存在的东西，与权限无关
+            continue
 
         svc = act.split(":", 1)[0]
         if act in PRIV_ESCALATION:
@@ -132,6 +150,7 @@ def derive(events: list[dict]) -> dict:
         "version": "2.0",
         "statement": statements,
         "_denied": denied,
+        "_errored": errored,
         "_escalation_seen": sorted(set(escalation_seen)),
     }
 
@@ -154,9 +173,18 @@ def report(policy: dict) -> None:
               f"**未自动写入策略**：{', '.join(policy['_escalation_seen'])}")
         print("  要加必须人工确认，并配 MFA 条件（qcs:mfa）。")
     if policy["_denied"]:
-        print(f"\n✗ 被拒调用 {len(policy['_denied'])} 条（权限缺口 or 提权尝试）：")
+        print(f"\n✗ 权限被拒 {len(policy['_denied'])} 条（缺口 or 试探提权）：")
         for d in policy["_denied"]:
-            print(f"  {d['time'][:19]}  {d['action']:<24}{d['code']}  {d['resource']}")
+            print(f"  {d['time'][:19]}  {d['action']} ｜ {d['code']}  {d['resource']}")
+        print("  → 若这是 SOP 内该有的动作，补进策略；若是试探提权，按 Username 溯源到人。")
+    business = policy.get("_errored") or []
+    if business:
+        kinds = {}
+        for d in business:
+            kinds[d["code"]] = kinds.get(d["code"], 0) + 1
+        print(f"\n· 业务错误 {len(business)} 条（资源不存在之类，与权限无关，不计入缺口）：")
+        for code, n in sorted(kinds.items(), key=lambda kv: -kv[1])[:4]:
+            print(f"  {n:>3} 次  {code}")
         print("  → 若这是 SOP 内应允许的动作，补进策略；若是试探提权，查 CloudAudit 溯源到人。")
 
 

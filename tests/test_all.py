@@ -222,6 +222,27 @@ class TestBootstrapPolicy(unittest.TestCase):
 class TestFreeCosLab(unittest.TestCase):
     """零成本真机实验：dry-run 必须在不碰账号的前提下跑通整条管道。"""
 
+    def test_no_event_is_silently_dropped(self):
+        """映射的最坏失败不是报错，而是悄悄少几条——所以条数必须对得上。"""
+        import subprocess
+        fixture = json.loads((ROOT / "05-automation/samples/cloudaudit-page.json").read_text())
+        subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],
+                       capture_output=True, text=True, timeout=120)
+        out = (ROOT / "data/audit-real.jsonl").read_text().strip().splitlines()
+        self.assertEqual(len(out), len(fixture["Events"]),
+                         f"夹具 {len(fixture['Events'])} 条，只映射出 {len(out)} 条")
+        names = {json.loads(l)["eventName"] for l in out}
+        self.assertIn("PutBucket", names, "EventSource 为空的事件被丢了")
+
+    def test_business_error_is_not_a_permission_gap(self):
+        mod = load("05-automation/derive_policy.py", "derive_err")
+        ev = [{"eventName": "DescribeOrganizationSubAccountPolicies", "eventSource": "cam",
+               "errorCode": "ResourceNotFound.OrganizationNotExist", "isRead": True,
+               "eventTime": "2026-12-17T10:00:00Z", "resourceId": ""}]
+        pol = mod.derive(ev)
+        self.assertEqual(len(pol["_denied"]), 0, "资源不存在不是权限缺口")
+        self.assertEqual(len(pol["_errored"]), 1)
+
     def test_dry_run_end_to_end(self):
         import subprocess
         out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],
