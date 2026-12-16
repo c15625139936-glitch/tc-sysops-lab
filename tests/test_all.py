@@ -194,6 +194,17 @@ class TestDerivePolicy(unittest.TestCase):
                     if f[0] in ("critical", "high")]
         self.assertEqual(findings, [], f"反推出的策略不应该有 critical/high：{findings}")
 
+    def test_cam_only_sample_is_zero_cost_path(self):
+        """零成本演练：只调 CAM 自身接口（免费），不碰任何计费资源。"""
+        ev = self.mod.load_events(ROOT / "05-automation/samples/audit-events-cam.jsonl")
+        pol = self.mod.derive(ev)
+        svcs = {a.split(":")[0] for s in pol["statement"] for a in s["action"]}
+        self.assertEqual(len(pol["_denied"]), 2)
+        self.assertIn("cam", svcs)
+        findings = [f for f in lint_cam.check_policy(json.loads(json.dumps(pol)))
+                    if f[0] in ("critical", "high")]
+        self.assertEqual(findings, [])
+
     def test_every_statement_has_ip_condition(self):
         for s in self.policy["statement"]:
             self.assertIn("ip_equal", s["condition"])

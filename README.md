@@ -133,6 +133,20 @@ CloudAudit 导出真实调用 → derive_policy.py 倒推 → lint_cam.py 复检
 
 凭记忆写 policy 一定往「多给」偏，因为它无法回答"这条到底有没有人用"。
 
+### 零成本演练（没有账号/不想花钱时走这条）
+
+```bash
+python3 05-automation/derive_policy.py 05-automation/samples/audit-events-cam.jsonl \
+    -o data/derived-cam.json
+python3 05-automation/lint_cam.py data/derived-cam.json      # 0 / 0 / 0 / 0
+```
+
+这条样本**只含 CAM 自身接口**（`ListPolicies` / `GetPolicy` / `CreatePolicy` / `AttachUserPolicy`…）。
+CAM 与 CloudAudit 都永久免费，所以拿它们做演练，账单恒为 0。资源级授权用 `qcs::cam:...:policy/<名>`
+演示六段式，动作收敛用 `cam:DescribeUser`（具体 API）而不是 `cam:*`，条件收敛照样加 `ip_equal`。
+
+结论：**"三个抓手"根本不需要买服务器**。它练的是读日志、倒推、复检三件事，不是 CVM 本身。
+
 ## 三个抓手怎么落地（对应 CAM 的动作 / 资源 / 条件）
 
 1. **动作收敛**：`*:*` → `cvm:*` → `cvm:StartInstances`。用 `derive_policy.py` 从 `eventSource` 取服务前缀、
