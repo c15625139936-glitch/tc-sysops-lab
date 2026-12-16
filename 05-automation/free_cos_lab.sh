@@ -35,7 +35,7 @@ done
 
 STAMP=$(date +%m%d%H%M)
 BUCKET_FILE="$ROOT/data/.cos-lab-bucket"
-BUCKET="sysops-lab-$STAMP-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+BUCKET=""   # 真正的名字在 1/6 段拼：COS 要求 <name>-<APPID>
 AUDIT="$ROOT/data/audit-real.jsonl"
 
 # CloudAudit → 我们脚本的 jsonl 格式。字段名做兼容，ClouAudit 各版本略有差异。
@@ -96,6 +96,14 @@ if [ "$DRY" = "1" ]; then
   cp "$ROOT/05-automation/samples/cloudaudit-page.json" "$ROOT/data/.page.json"
 else
   say "1/6 建桶（私有读写，不开版本控制、不开静态网站）"
+  APPID=${LAB_APPID:-}
+  if [ -z "$APPID" ]; then
+    APPID=$(tccli sts GetCallerIdentity --region "$REGION" 2>/dev/null | jq -r '.AccountId // empty')
+  fi
+  [ -n "$APPID" ] || { bad "拿不到 APPID；export LAB_APPID=125xxxxxxxx 再跑"; exit 1; }
+  RAND=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  BUCKET="sysops-lab-$STAMP-$RAND-$APPID"   # COS 桶名规则：小写字母/数字/-，且必须以 -APPID 结尾
+  ok "桶名 $BUCKET（APPID=$APPID）"
   tccli cos PutBucket --Bucket "$BUCKET" --ACL private --region "$REGION" >/dev/null
   printf '%s' "$BUCKET" > "$BUCKET_FILE"
   ok "桶 $BUCKET（名已记在 data/.cos-lab-bucket，便于事后核对）"
