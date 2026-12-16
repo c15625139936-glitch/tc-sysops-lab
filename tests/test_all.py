@@ -287,7 +287,8 @@ esac
             self.assertEqual(len(lines), 1, f"1 小时前的旧事件应被窗口挡掉：{lines}")
             self.assertEqual(lines[0]["eventSource"], "cos")
             self.assertEqual(lines[0]["resourceType"], "bucket")
-            self.assertEqual(lines[0]["resourceId"], "lab-1.txt")
+            self.assertEqual(lines[0]["resourceId"], "sysops-lab-now-1312833792",
+                             "COS 事件要收敛到桶级，不是对象 key")
 
     def test_poll_window_moves_forward(self):
         """审计延迟 5-10 分钟才落库：END 必须每轮重算，冻结的 END 会把后到的事件挡在窗口外。"""
@@ -336,6 +337,34 @@ esac
             self.assertIn("PutObject", r.stdout)
             self.assertIn("lionc", r.stdout)
             self.assertIn("合计 1 条", r.stdout)
+
+    def test_edge_case_event_shapes_map_cleanly(self):
+        """真实审计的 EventSource 可能是空串、只有一个 "/"、cos 资源名带很深的前缀。
+
+        这三种形状以前会静默丢事件或产出 svc="/" 这种鬼动作名，所以钉死在这里。
+        """
+        import re
+        src = (ROOT / "05-automation/free_cos_lab.sh").read_text()
+        m = re.search(r"JQ_MAP='(.*?)\n  }'", src, re.S)
+        self.assertIsNotNone(m, "找不到 JQ_MAP")
+        with tempfile.TemporaryDirectory() as td:
+            jq = pathlib.Path(td) / "map.jq"
+            jq.write_text(m.group(1) + "\n  }")
+            r = subprocess.run(["jq", "-c", "--arg", "user", "", "--argjson", "since", "0",
+                                "-f", str(jq), str(ROOT / "05-automation/samples/cloudaudit-edge-cases.json")],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = [json.loads(l) for l in r.stdout.strip().splitlines()]
+        self.assertEqual(len(out), 4, f"4 条边界事件必须全部映射出来：{out}")
+        for e in out:
+            self.assertNotEqual(e["eventSource"], "", f"空服务名：{e}")
+            self.assertIn(e["eventSource"], {"cos", "cvm", "unknown"}, f"服务名洗错了：{e}")
+        # 前三条都有足够信息，必须洗成真服务名；第 4 条全空，只能是 unknown 而不是静默消失
+        self.assertEqual([e["eventSource"] for e in out[:3]], ["cos", "cos", "cvm"])
+        cos = [e for e in out if e["eventSource"] == "cos" and e["eventName"] == "PutObject"]
+        self.assertEqual(cos[0]["resourceType"], "bucket")
+        self.assertEqual(cos[0]["resourceId"], "mybucket-1312833792",
+                         "COS 策略要绑桶，不能绑成单个对象的 key")
 
     def test_dry_run_end_to_end(self):
         import subprocess

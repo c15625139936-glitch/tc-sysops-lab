@@ -58,13 +58,20 @@ def firstres: (.Resources // {}) | if type=="array" then (.[0] // {}) else . end
 | select($since == 0 or (((.EventTime // $c.eventTime // "0") | tostring | (tonumber? // 0)) >= $since))
 | firstres as $r
 | ((.EventSource // $c.eventSource // "") | tostring) as $es
-| (if $es == "" then "" else ($es | split(".")[0] | ascii_downcase) end) as $svc0
-| (($r.ResourceType // $c.resourceType // "*") | tostring) as $rt0
-| (if $svc0 == "" then ($rt0 | ascii_downcase) else $svc0 end) as $svc
-| (if $svc == "cos" then "bucket" else $rt0 end) as $rt
-| (if $svc == "" then "unknown" else $svc end) as $svc
+# 真实审计里 EventSource 可能是 "cos.ap-guangzhou.api.tencentyun.com/"、也可能只是一个 "/"，
+# 所以先切域名再洗掉所有非字母数字，别让它变成 svc="/" 这种鬼东西
+| ((if $es == "" then "" else $es | split(".")[0] end) | ascii_downcase | gsub("[^a-z0-9]"; "")) as $svc_a
+| (($r.ResourceType // $c.resourceType // "") | tostring | ascii_downcase | gsub("[^a-z0-9]"; "")) as $rt_a
+| (if $svc_a != "" then $svc_a
+   elif $rt_a != "" then $rt_a
+   elif (($r.ResourceName // "") | tostring | startswith("prefix//")) then "cos"
+   else "unknown" end) as $svc
+| (if $svc == "cos" then "bucket" else (if $rt_a == "" then "unknown" else $rt_a end) end) as $rt
+# COS 资源名是 prefix//<APPID>/<桶名>/<key>：策略要绑桶，不是绑单个对象
 | (($r.ResourceName // $c.resourceName // "") | tostring) as $rid0
-| (if $svc == "cos" and ($rid0 | contains("/")) then ($rid0 | split("/") | last) else $rid0 end) as $rid
+| (if $svc == "cos" and ($rid0 | contains("/"))
+   then ($rid0 | sub("/+$"; "") | split("/") | if .[0] == "prefix" then (.[3] // .[-1]) else .[-1] end)
+   else $rid0 end) as $rid
 | {
     eventName:    ((.EventName // $c.eventName // "") | tostring),
     eventSource:  $svc,
@@ -143,6 +150,24 @@ else
   ok "审计接口可用"
 fi
 
+if [ "$PROBE" = "1" ]; then
+  P_END=$(date +%s); P_START=$((P_END-1800))
+  tccli cloudaudit LookUpEvents --StartTime "$P_START" --EndTime "$P_END" \
+    --MaxResults 20 --region "$REGION" $AUDIT_ARGS > "$ROOT/data/.page.json" 2>/tmp/lab.err \
+    || { sed 's/^/  /' /tmp/lab.err | head -3; exit 1; }
+  printf '最近 30 分钟审计事件（不过滤，最多 20 条）：\n'
+  printf '  %-20s %-14s %-34s %-8s %s\n' 时间 身份 事件名 服务 错误码
+  jq -r '(.Events // [])[] | [((.EventTime | tostring | (tonumber? // 0) | todate)),
+        (.Username // "(空)"), (.EventName // "?"),
+        (.EventSource // "(空)"), ((.ErrorCode // 0) | tostring)] | @tsv' "$ROOT/data/.page.json" \
+    | awk -F'\t' '{printf "  %-20s %-14s %-34s %-8s %s\n", $1, $2, $3, $4, $5}'
+  printf '  合计 %s 条；身份分布：%s\n' "$(jq '.Events | length' "$ROOT/data/.page.json")" \
+    "$(jq -r '[.Events[]? | (.Username // "(空)")] | group_by(.) | map("\(.[0])×\(length)") | join(", ")' "$ROOT/data/.page.json")"
+  exit 0
+fi
+
+
+
 [ "$DRY" = "1" ] && SINCE=0
 if [ "$DRY" = "1" ]; then
   say "1-3/6 建桶 / 上传 / 越权探测 —— dry-run 跳过"
@@ -194,22 +219,6 @@ note_page_err() {
     sed 's/^/      /' /tmp/lab.err | head -3
   fi
 }
-
-if [ "$PROBE" = "1" ]; then
-  P_END=$(date +%s); P_START=$((P_END-1800))
-  tccli cloudaudit LookUpEvents --StartTime "$P_START" --EndTime "$P_END" \
-    --MaxResults 20 --region "$REGION" $AUDIT_ARGS > "$ROOT/data/.page.json" 2>/tmp/lab.err \
-    || { sed 's/^/  /' /tmp/lab.err | head -3; exit 1; }
-  printf '最近 30 分钟审计事件（不过滤，最多 20 条）：\n'
-  printf '  %-20s %-14s %-34s %-8s %s\n' 时间 身份 事件名 服务 错误码
-  jq -r '(.Events // [])[] | [((.EventTime | tostring | (tonumber? // 0) | todate)),
-        (.Username // "(空)"), (.EventName // "?"),
-        (.EventSource // "(空)"), ((.ErrorCode // 0) | tostring)] | @tsv' "$ROOT/data/.page.json" \
-    | awk -F'\t' '{printf "  %-20s %-14s %-34s %-8s %s\n", $1, $2, $3, $4, $5}'
-  printf '  合计 %s 条；身份分布：%s\n' "$(jq '.Events | length' "$ROOT/data/.page.json")" \
-    "$(jq -r '[.Events[]? | (.Username // "(空)")] | group_by(.) | map("\(.[0])×\(length)") | join(", ")' "$ROOT/data/.page.json")"
-  exit 0
-fi
 
 say "4/6 等审计落库并导出（官方延迟 5–10 分钟，这里最多等 $WAIT_MAX 秒）"
 START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧账；END 每轮重算（见下）
@@ -268,6 +277,12 @@ if [ -s "$AUDIT" ]; then
          | .[]' -c "$AUDIT" > "$AUDIT.dedup" \
     && mv "$AUDIT.dedup" "$AUDIT"
   ok "去重后 ${USER_FILTER:-全部身份} 共 $(wc -l < "$AUDIT" | tr -d ' ') 条"
+  if ! grep -q '"eventName":"PutObject"' "$AUDIT" 2>/dev/null; then
+    printf '  ⚠ 有 cos 事件，但没有一条 PutObject。这不是延迟——\n'
+    printf '    COS 的对象级操作（PutObject/GetObject）属于「数据事件」，\n'
+    printf '    云审计默认只记「管理事件」（PutBucket 这类），数据事件要单独开：\n'
+    printf '    云审计 → 跟踪集 → 编辑 → 数据事件 → 勾选 COS 存储桶 → 保存，然后重跑。\n'
+  fi
   UNK=$(jq -r 'select(.eventSource=="unknown") | .eventName' "$AUDIT" 2>/dev/null | sort -u | tr '\n' ' ')
   [ -n "$UNK" ] && printf '  ⚠ 这些事件认不出服务名（事件里的 EventSource 是空的）：%s\n    加 --debug-map 重跑，把 [debug] 那行贴出来即可定位\n' "$UNK"
 fi
