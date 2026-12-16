@@ -289,6 +289,54 @@ esac
             self.assertEqual(lines[0]["resourceType"], "bucket")
             self.assertEqual(lines[0]["resourceId"], "lab-1.txt")
 
+    def test_poll_window_moves_forward(self):
+        """审计延迟 5-10 分钟才落库：END 必须每轮重算，冻结的 END 会把后到的事件挡在窗口外。"""
+        import os, re, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            (td / "empty.json").write_text('{"Events": []}')
+            (td / "fakebin").mkdir()
+            stub = td / "fakebin/tccli"
+            stub.write_text("""#!/bin/sh
+case "$1 $2" in
+  "cloudaudit LookUpEvents") echo "$@" >> "%s"; cat "%s" ;;
+  *) exit 0 ;;
+esac
+""" % (td / "calls.log", td / "empty.json"))
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
+                       LAB_APPID="1312833792", LAB_WAIT="3", LAB_POLL="1",
+                       LAB_REGION="ap-guangzhou",
+                       TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
+            subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh")],
+                           capture_output=True, text=True, timeout=180, env=env)
+            ends = [int(m) for m in re.findall(r"--EndTime (\d+)", (td / "calls.log").read_text())]
+            self.assertGreaterEqual(len(ends), 2, "只轮询了一次，测不出窗口是否前进")
+            self.assertGreater(ends[-1], ends[0], f"END 冻结在 {ends[0]}，后落库的事件永远抓不到：{ends}")
+
+    def test_probe_lists_raw_events(self):
+        """--probe 要能在 30 秒内回答：审计里到底有没有这次的调用、身份是谁。"""
+        import os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            (td / "page.json").write_text(json.dumps({"Events": [{
+                "EventTime": "1797443010", "Username": "lionc", "EventName": "PutObject",
+                "EventSource": "cos.ap-guangzhou.api.tencentyun.com/", "ErrorCode": 0}]}))
+            (td / "fakebin").mkdir()
+            stub = td / "fakebin/tccli"
+            stub.write_text('#!/bin/sh\nexit 0\n')
+            (td / "page.json").read_text()
+            stub.write_text('#!/bin/sh\ncase "$1 $2" in "cloudaudit LookUpEvents") cat "%s" ;; *) exit 0 ;; esac\n' % (td / "page.json"))
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
+                       LAB_APPID="1312833792", LAB_REGION="ap-guangzhou",
+                       TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
+            r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--probe"],
+                               capture_output=True, text=True, timeout=60, env=env)
+            self.assertIn("PutObject", r.stdout)
+            self.assertIn("lionc", r.stdout)
+            self.assertIn("合计 1 条", r.stdout)
+
     def test_dry_run_end_to_end(self):
         import subprocess
         out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],

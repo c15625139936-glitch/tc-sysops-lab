@@ -21,10 +21,12 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REGION=${LAB_REGION:-ap-guangzhou}
 WAIT_MAX=${LAB_WAIT:-720}          # 审计事件延迟 5-10 分钟，最多等 12 分钟
+POLL_INT=${LAB_POLL:-60}           # 轮询间隔，本地测时可调小
 DRY=0
 KEEP=0
 USER_FILTER=""
 DEBUG_MAP=0
+PROBE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -32,6 +34,7 @@ while [ $# -gt 0 ]; do
     --wait) shift; WAIT_MAX=$1 ;;
     --user) shift; USER_FILTER=$1 ;;          # 只看某个身份的事件，默认全部
     --debug-map) DEBUG_MAP=1 ;;               # 打印第一条原始事件，排查字段对不上
+    --probe) PROBE=1 ;;                       # 只查审计、不碰账号：看最近 30 分钟有什么
     *) echo "未知参数：$1"; exit 2 ;;
   esac
   shift
@@ -192,8 +195,24 @@ note_page_err() {
   fi
 }
 
+if [ "$PROBE" = "1" ]; then
+  P_END=$(date +%s); P_START=$((P_END-1800))
+  tccli cloudaudit LookUpEvents --StartTime "$P_START" --EndTime "$P_END" \
+    --MaxResults 20 --region "$REGION" $AUDIT_ARGS > "$ROOT/data/.page.json" 2>/tmp/lab.err \
+    || { sed 's/^/  /' /tmp/lab.err | head -3; exit 1; }
+  printf '最近 30 分钟审计事件（不过滤，最多 20 条）：\n'
+  printf '  %-20s %-14s %-34s %-8s %s\n' 时间 身份 事件名 服务 错误码
+  jq -r '(.Events // [])[] | [((.EventTime | tostring | (tonumber? // 0) | todate)),
+        (.Username // "(空)"), (.EventName // "?"),
+        (.EventSource // "(空)"), ((.ErrorCode // 0) | tostring)] | @tsv' "$ROOT/data/.page.json" \
+    | awk -F'\t' '{printf "  %-20s %-14s %-34s %-8s %s\n", $1, $2, $3, $4, $5}'
+  printf '  合计 %s 条；身份分布：%s\n' "$(jq '.Events | length' "$ROOT/data/.page.json")" \
+    "$(jq -r '[.Events[]? | (.Username // "(空)")] | group_by(.) | map("\(.[0])×\(length)") | join(", ")' "$ROOT/data/.page.json")"
+  exit 0
+fi
+
 say "4/6 等审计落库并导出（官方延迟 5–10 分钟，这里最多等 $WAIT_MAX 秒）"
-END=$(date +%s); START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧账
+START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧账；END 每轮重算（见下）
 : > "$AUDIT"
 waited=0
 [ "$DRY" = "1" ] && SINCE=0
@@ -202,6 +221,7 @@ if [ "$DRY" = "1" ]; then
   ok "从夹具映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
 else
   while [ "$waited" -lt "$WAIT_MAX" ]; do
+    END=$(date +%s)      # 必须每轮重算：审计是延迟落库的，冻结的 END 会把后到的事件挡在窗口外
     TOKEN=""
     while :; do
       if [ -n "$TOKEN" ]; then
@@ -225,9 +245,18 @@ else
       break
     fi
     printf '  … 还没有 cos 事件，等 60 秒（已等 %s 秒）\n' "$waited"
-    sleep 60; waited=$((waited+60))
+    sleep "$POLL_INT"; waited=$((waited+POLL_INT))
   done
-  [ "$waited" -ge "$WAIT_MAX" ] && bad "等满了还没抓到；审计通常 5-10 分钟，可加大 --wait 秒数重跑"
+  if [ "$waited" -ge "$WAIT_MAX" ]; then
+    bad "等满了还没抓到；审计通常 5-10 分钟，可加大 --wait 秒数重跑"
+    if [ -s "$ROOT/data/.page.json" ]; then
+      printf '  诊断：窗口 [%s, %s] 内原始事件 %s 条，身份分布 %s\n' \
+        "$START" "$END" "$(jq '.Events | length' "$ROOT/data/.page.json" 2>/dev/null || echo '?')" \
+        "$(jq -r '[.Events[]? | (.Username // "(空)")] | group_by(.) | map("\(.[0])×\(length)") | join(", ")' "$ROOT/data/.page.json" 2>/dev/null || echo '?')"
+      printf '  诊断：若上面能看到 PutObject，说明被 --user %s 挡掉了，去掉 --user 重跑\n' "${USER_FILTER:-（未设置）}"
+    fi
+    printf '  诊断：不带任何过滤看一眼最近半小时：sh 05-automation/free_cos_lab.sh --probe\n'
+  fi
 fi
 
 # 轮询会把同一段时间的事件反复拉回来，先去重再倒推，否则"次数"全是假的
