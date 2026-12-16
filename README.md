@@ -167,6 +167,11 @@ jq --arg ip "$IP/32" '.statement[0].condition.ip_equal["qcs:ip"]=[$ip]' \
 tccli cam CreatePolicy --policyName cos-free-lab --policyDocument "$(cat /tmp/cos-lab.json)"
 ```
 
+> **为什么有两个引导策略文件**：`cos-free-lab.bootstrap.json` 是收敛后的形态（带 `qcs::` 前缀 + IP 条件，
+> 门禁 `0/0/0/0`），但它要求你事先知道 APPID；`cos-free-lab.wide.json` 是临时宽策略（`resource: ["*"]`），
+> 门禁会判 1 high + 1 medium——**这是故意的**：先给它跑出真实审计事件，再用 `derive_policy.py` 倒推成窄策略。
+> 宽 → 审计 → 窄，这才是完整闭环；只拿窄策略演示，你永远看不到它是怎么被推出来的。
+
 `cos-free-lab.bootstrap.json` 本身就是个正面样本：动作全是具体 API、资源收敛到 `sysops-lab-*` 前缀、
 带 `qcs:ip` 条件，所以门禁给它 `0/0/0/0`。
 脚本第 3 步故意调一次 `cvm:DescribeInstances`，被拒才是对的——那是你的第一条

@@ -1,0 +1,17 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": [
+        "cos:PutBucket",
+        "cos:PutObject",
+        "cos:GetObject",
+        "cos:DeleteObject",
+        "cos:DeleteBucket",
+        "cos:HeadBucket"
+      ],
+      "resource": ["*"]
+    }
+  ]
+}
