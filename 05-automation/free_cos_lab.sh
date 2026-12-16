@@ -86,7 +86,7 @@ else
   ok "tccli $(tccli --version 2>/dev/null | head -1)"
   [ -n "${TENCENTCLOUD_SECRET_ID:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_ID（务必用子账号）"; exit 1; }
   [ -n "${TENCENTCLOUD_SECRET_KEY:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_KEY"; exit 1; }
-  ok "密钥已就位：${TENCENTCLOUD_SECRET_ID:0:8}…（子账号？确认一下）"
+  ok "密钥已就位：$(printf %.8s "$TENCENTCLOUD_SECRET_ID")…（子账号？确认一下）"
   ok "地域 $REGION"
 fi
 
@@ -103,10 +103,10 @@ else
   [ -n "$APPID" ] || { bad "拿不到 APPID；export LAB_APPID=125xxxxxxxx 再跑"; exit 1; }
   RAND=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
   BUCKET="sysops-lab-$STAMP-$RAND-$APPID"   # COS 桶名规则：小写字母/数字/-，且必须以 -APPID 结尾
-  ok "桶名 $BUCKET（APPID=$APPID）"
+  ok "桶名 ${BUCKET}（APPID=${APPID}）"
   tccli cos PutBucket --Bucket "$BUCKET" --ACL private --region "$REGION" >/dev/null
   printf '%s' "$BUCKET" > "$BUCKET_FILE"
-  ok "桶 $BUCKET（名已记在 data/.cos-lab-bucket，便于事后核对）"
+  ok "桶 ${BUCKET}（名已记在 data/.cos-lab-bucket，便于事后核对）"
 
   say "2/6 上传 3 个 ≤1KB 对象（存储费量级 1e-6 元）"
   i=1
@@ -155,10 +155,14 @@ else
     printf '  … 还没有 cos 事件，等 60 秒（已等 %s 秒）\n' "$waited"
     sleep 60; waited=$((waited+60))
   done
-  [ "$waited" -ge "$WAIT_MAX" ] && bad "超时未捕获；多半是还没落库，用 --keep 后手工再导"
+  [ "$waited" -ge "$WAIT_MAX" ] && bad "等满了还没抓到；审计通常 5-10 分钟，可加大 --wait 秒数重跑"
 fi
 
 say "5/6 倒推 + 门禁"
+if [ ! -s "$AUDIT" ]; then
+  bad "没有抓到任何事件，跳过倒推（先确认云审计里能看到刚才那次 PutObject）"
+  exit 0
+fi
 python3 "$ROOT/05-automation/derive_policy.py" "$AUDIT" -o "$ROOT/data/derived-real.json"
 if python3 "$ROOT/05-automation/lint_cam.py" "$ROOT/data/derived-real.json" >/dev/null 2>&1; then
   ok "反推策略零 critical，可进灰度"
