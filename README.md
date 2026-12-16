@@ -32,7 +32,7 @@ sh scripts/run_all.sh
 | 可观测平台 | 20% | `04-observe/`、`slo.py` 的燃烧率 | 健康静默 / 故障 page；规则门禁抓出 5 个错 |
 | 自动化运维 | 20% | `05-automation/`、`06-drill/` | CAM `*:*` 判 critical；故障演练脚本可复现 |
 
-## 七步操作（每步都有验收标准）
+## 八步操作（每步都有验收标准）
 
 ### 第 1 步：先定义"什么叫坏"（4% + 贯穿全部）
 
@@ -110,10 +110,40 @@ python3 04-observe/lint_rules.py 04-observe/alert_rules.json --slo 00-slo/config
 python3 05-automation/lint_cam.py 05-automation/cam_policies/
 ```
 
-**验收**：`over-privileged.json`（`*:*`）判 critical，退出码 1；`ops-minimal.json` 无 critical。
+**验收**：`over-privileged.json`（`*:*`）判 critical，退出码 1；`ops-minimal.json` 无 critical 也无 high。
 
 然后读一遍 `docs/06-postmortem.md`，把第 2 步那次事故填进去。
 **注意根因那一栏**：「张三没看文档」不是根因，「文档不是必经路径」才是。
+
+### 第 8 步：权限不是"想"出来的，是"倒推"出来的（20% 自动化）
+
+```bash
+python3 05-automation/derive_policy.py 05-automation/samples/audit-events.jsonl -o data/derived.json
+python3 05-automation/lint_cam.py data/derived.json      # 复检：critical 0 / high 0
+```
+
+**验收**：只读 10 个 + 写 5 个（写操作各绑一条 `qcs::` 资源）；提权类 2 个只在告警栏出现、**没进策略**；
+被拒调用 2 条单独列出；复检零 critical 零 high，可直接进灰度。
+
+这一步是整个自动化域最容易被讲成概念的地方。真实做法只有一条：
+
+```
+CloudAudit 导出真实调用 → derive_policy.py 倒推 → lint_cam.py 复检 → 影子策略并跑 7 天 → 切正式
+```
+
+凭记忆写 policy 一定往「多给」偏，因为它无法回答"这条到底有没有人用"。
+
+## 三个抓手怎么落地（对应 CAM 的动作 / 资源 / 条件）
+
+1. **动作收敛**：`*:*` → `cvm:*` → `cvm:StartInstances`。用 `derive_policy.py` 从 `eventSource` 取服务前缀、
+   从 `eventName` 取动作名，**不手写**。注意 `cdb:*` 这种服务级通配仍是 high，只有具体 API 才算收敛完成。
+2. **资源收敛**：写操作一律 `qcs::<服务>:<地域>:uin/:<类型>/<ID>`；只读的 Describe/List/Get
+   多数不支持资源级授权，硬写具体资源会被 403，所以那一段给 `*` 是**正确**的，不是偷懒。
+3. **条件收敛**：`ip_equal` + `qcs:ip`（办公网/堡垒机 CIDR）、`numeric_less_equal` + `qcs:current_time`（策略到期）、
+   `qcs:mfa`。目的是让「密钥泄露」≠「密钥可用」。
+
+反例警示：`cam:PassRole`、`cam:AttachUserPolicy`、`cam:CreatePolicyVersion`、`sts:AssumeRole`
+是提权链的动作，**永远不自动生成**，只能人工加 + 配 MFA + 单独审批。
 
 ## 目录
 
@@ -123,10 +153,10 @@ python3 05-automation/lint_cam.py 05-automation/cam_policies/
 02-db/           慢日志归因（可跑）+ 真格式样本 + 备份策略
 03-logs/         ETL 脱敏（可跑）+ CLS 采集配置 + 检索手册
 04-observe/      告警规则（埋了 5 个错）+ 规则门禁（可跑）+ 分层看板
-05-automation/   CAM 策略（好/坏对照）+ 权限门禁（可跑）+ 5 份 runbook
+05-automation/   CAM 策略（好/坏对照）+ 权限门禁 + 审计反推（可跑）+ 5 份 runbook
 06-drill/        流量生成器（可跑）+ 演练与复盘
 docs/            责任共拥、成熟度、CLS 手册、可观测分层、复盘模板
-tests/           19 个断言，覆盖上面全部可跑部件
+tests/           25 个断言，覆盖上面全部可跑部件
 ```
 
 ## 什么时候花钱上真云
@@ -149,3 +179,4 @@ terraform destroy                                   # 当天销毁
 1. **告警要从"用户体验层"出，不从"主机指标层"出。** CPU 高不是故障，下单失败才是。
 2. **备份策略不是备份。** 恢复了才算。恢复演练写进清单，不是写进愿望。
 3. **任何一项优化，如果让可靠/安全/成本之一不可逆地变差，那不是优化，是转移风险。**
+4. **权限清单不能凭记忆写。** 从审计日志倒推是唯一能自证"不多给"的方法。

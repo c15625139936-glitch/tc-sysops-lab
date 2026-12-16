@@ -22,7 +22,7 @@
         "tat:RunCommand"
       ],
       "resource": [
-        "*"
+        "qcs::tat:ap-guangzhou:uin/:instance/ins-8p2k1a"
       ],
       "condition": {
         "ip_equal": {

@@ -24,9 +24,13 @@ from pathlib import Path
 
 # 写操作/高危动作：出现即需要更严的资源与条件约束
 WRITE_PREFIX = ("cvm:Run", "cvm:Terminate", "cvm:Reboot", "cvm:Start", "cvm:Stop",
-                "cos:Put", "cos:Delete", "cls:Delete", "cls:Create",
+                "cos:Put", "cos:Delete", "cos:Upload",
+                "cls:Delete", "cls:Create", "cls:Upload", "cls:Merge",
                 "cam:Attach", "cam:Create", "cam:PassRole", "cam:Update",
-                "cdb:", "mysql:", "vpc:Delete", "vpc:Create")
+                "vpc:Delete", "vpc:Create", "tat:Run", "tat:Invoke",
+                "cdb:Create", "cdb:Delete", "cdb:Modify", "cdb:Upgrade")
+# 只读动作前缀：这些不该被算进「写操作」判据
+READ_PREFIXES = ("Describe", "List", "Get", "Search", "Check", "Query", "Head")
 PRIV_ESCALATION = {"cam:PassRole", "cam:AttachUserPolicy", "cam:AttachRolePolicy",
                    "cam:CreatePolicyVersion", "sts:AssumeRole"}
 
@@ -62,7 +66,10 @@ def check_policy(doc: dict) -> list[tuple[str, str, str]]:
                 out.append(("critical", where, f"含提权动作 `{a}`：拿到这个策略就能给自己加权限"))
 
         wide_resource = any(r == "*" for r in resources)
-        has_write = any(a.startswith(WRITE_PREFIX) or a.endswith(":*") for a in actions)
+        def _is_read(a: str) -> bool:
+            name = a.split(":", 1)[-1]
+            return name.startswith(READ_PREFIXES) and a not in PRIV_ESCALATION
+        has_write = any(not _is_read(a) for a in actions)
         if wide_resource and has_write:
             out.append(("high", where, "写操作 + resource `*`：一条命令可改动全账号资源，必须收敛到 qcs 前缀"))
         for r in resources:

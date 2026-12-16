@@ -158,6 +158,47 @@ class TestLintRules(unittest.TestCase):
         self.assertEqual([f for f in lint_rules.lint(clean) if f[0] == "error"], [])
 
 
+class TestDerivePolicy(unittest.TestCase):
+    """从审计日志反推最小权限：这是「怎么知道该放哪些 action」的唯一可靠办法。"""
+
+    def setUp(self):
+        self.mod = load("05-automation/derive_policy.py", "derive_mod")
+        self.events = self.mod.load_events(
+            ROOT / "05-automation/samples/audit-events.jsonl")
+        self.policy = self.mod.derive(self.events)
+
+    def test_actions_are_service_scoped(self):
+        acts = [a for s in self.policy["statement"] for a in s["action"]]
+        self.assertIn("cvm:StartInstances", acts)
+        self.assertFalse([a for a in acts if a in ("*", "*:*")], "不允许出现通配动作")
+
+    def test_read_and_write_are_separated(self):
+        read_stmt, write_stmts = self.policy["statement"][0], self.policy["statement"][1:]
+        self.assertEqual(read_stmt["resource"], ["*"], "只读接口不支持资源级授权，给 * 才不会被拒")
+        self.assertTrue(all(s["resource"][0].startswith("qcs::") for s in write_stmts),
+                        "写操作必须收敛到 qcs 资源")
+
+    def test_escalation_never_auto_added(self):
+        acts = [a for s in self.policy["statement"] for a in s["action"]]
+        self.assertNotIn("cam:PassRole", acts)
+        self.assertNotIn("cam:AttachUserPolicy", acts)
+        self.assertEqual(len(self.policy["_escalation_seen"]), 2)
+
+    def test_denied_events_are_listed_not_granted(self):
+        denied = [d["action"] for d in self.policy["_denied"]]
+        self.assertIn("cam:PassRole", denied)
+        self.assertEqual(len(denied), 2)
+
+    def test_derived_policy_passes_lint(self):
+        findings = [f for f in lint_cam.check_policy(json.loads(json.dumps(self.policy)))
+                    if f[0] in ("critical", "high")]
+        self.assertEqual(findings, [], f"反推出的策略不应该有 critical/high：{findings}")
+
+    def test_every_statement_has_ip_condition(self):
+        for s in self.policy["statement"]:
+            self.assertIn("ip_equal", s["condition"])
+
+
 class TestLintCam(unittest.TestCase):
     def test_star_star_is_critical(self):
         doc = json.loads((ROOT / "05-automation/cam_policies/over-privileged.json")

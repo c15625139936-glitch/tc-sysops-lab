@@ -71,3 +71,19 @@
 2. 再读 `docs/` 四篇（各 5 分钟）
 3. 然后只做一件事：**把上面每个"自测"栏答一遍**，答不出的回到对应代码文件看实现
 4. 考前只复习两处：燃烧率三档表、CAM 三条高危模式
+
+## 自动化域：最小权限的三个抓手（考点 + 操作）
+
+| 抓手 | 从哪收敛到哪 | 代码 | 自测 |
+|---|---|---|---|
+| 动作 | `*:*` → `cvm:*` → `cvm:StartInstances` | `derive_policy.py`（eventSource/eventName 合成） | `cvm:*` 为什么还是 high？ |
+| 资源 | `*` → `qcs::cvm:ap-guangzhou:uin/:instance/ins-xxx` | 同上，写操作各绑一条 | 为什么 Describe 类给 `*` 是对的？ |
+| 条件 | 无 → `ip_equal` + `qcs:current_time` + `qcs:mfa` | 同上，每段都带 | 目的到底是什么？ |
+
+**顺序**：审计倒推 → 门禁复检 → 影子策略并跑（新旧策略同时挂，只看日志不发权限）→ 切正式 → 观察拒绝事件。
+**永不自动生成**：`cam:PassRole` / `cam:Attach*Policy` / `cam:CreatePolicyVersion` / `sts:AssumeRole`。
+
+```bash
+python3 05-automation/derive_policy.py 05-automation/samples/audit-events.jsonl -o data/derived.json
+python3 05-automation/lint_cam.py data/derived.json
+```
