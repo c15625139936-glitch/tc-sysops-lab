@@ -40,18 +40,22 @@ AUDIT="$ROOT/data/audit-real.jsonl"
 
 # CloudAudit → 我们脚本的 jsonl 格式。字段名做兼容，ClouAudit 各版本略有差异。
 JQ_MAP='
-def ts: if type=="number" then todate else (tostring) end;
+def parsed: if type=="string" then (fromjson? // {}) else . end;
+def firstres: (.Resources // {}) | if type=="array" then (.[0] // {}) else . end;
 .Events[]?
-| (.CloudAuditEvent // .)
+| (.CloudAuditEvent | parsed) as $c
 | {
-    eventName:    (.EventName // .eventName // ""),
-    eventSource:  (.EventSource // .ServiceName // .eventSource // ""),
-    resourceType: (.Resources[0].ResourceType // "*"),
-    resourceId:   (.Resources[0].ResourceName // ""),
-    region:       (.ResourceRegion // .Region // ""),
-    errorCode:    (.ErrorCode // ""),
-    eventTime:    ((.EventTime // "") | ts),
-    isRead:       ((.ReadOnly // false) | if type=="string" then (.=="true") else . end)
+    eventName:    ((.EventName // $c.eventName // "") | tostring),
+    eventSource:  ((.EventSource // $c.eventSource // "") | tostring | split(".")[0] | ascii_downcase),
+    resourceType: ((firstres.ResourceType // $c.resourceType // "*") | tostring),
+    resourceId:   ((firstres.ResourceName // $c.resourceName // "") | tostring),
+    region:       ((.ResourceRegion // $c.eventRegion // "") | tostring),
+    errorCode:    (if (($c.apiErrorMessage // "") | tostring) != "" then ($c.apiErrorMessage | tostring)
+                   elif ((.ErrorCode // 0) | tostring) != "0" then ("ERR_" + (.ErrorCode | tostring))
+                   else "" end),
+    eventTime:    ((.EventTime // $c.eventTime // "") | tostring
+                   | if test("^[0-9]+$") then (tonumber | todate) else . end),
+    isRead:       ((($c.actionType // "") | tostring) == "Read")
   }'
 
 say() { printf '\n\033[1m──── %s ────\033[0m\n' "$1"; }

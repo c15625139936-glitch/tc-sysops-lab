@@ -1,78 +1,64 @@
 {
+  "NextToken": 17974430029420525,
   "Events": [
     {
-      "CloudAuditEvent": {
-        "EventId": "a1b2c3d4-0001",
-        "Username": "lab-operator",
-        "EventTime": 1797474000,
-        "EventName": "PutObject",
-        "EventSource": "cos",
-        "ResourceRegion": "ap-guangzhou",
-        "Resources": [
-          {"ResourceType": "bucket", "ResourceName": "sysops-lab-free-1250000000"}
-        ],
-        "ErrorCode": "",
-        "ReadOnly": false,
-        "SourceIPAddress": "203.0.113.9",
-        "SecretId": "AKID****lab"
-      }
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443010",
+      "CloudAuditEvent": "{\"userIdentity\":{\"type\":\"CAMUser\",\"userName\":\"lab-operator\"},\"eventRegion\":\"ap-guangzhou\",\"errorCode\":\"0\",\"apiErrorCode\":0,\"apiErrorMessage\":\"\",\"actionType\":\"Write\",\"eventName\":\"PutObject\",\"eventSource\":\"cos.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"bucket\",\"resourceName\":\"sysops-lab-demo-1312833792\",\"eventTime\":1797443010}",
+      "ResourceTypeCn": "对象存储",
+      "ErrorCode": 0,
+      "EventName": "PutObject",
+      "EventSource": "cos.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "ap-guangzhou",
+      "AccountID": 100019669372,
+      "SourceIPAddress": "223.73.1.150",
+      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
     },
     {
-      "CloudAuditEvent": {
-        "EventId": "a1b2c3d4-0002",
-        "Username": "lab-operator",
-        "EventTime": "2026-12-17T10:31:00+08:00",
-        "EventName": "PutObject",
-        "EventSource": "cos",
-        "ResourceRegion": "ap-guangzhou",
-        "Resources": [
-          {"ResourceType": "bucket", "ResourceName": "sysops-lab-free-1250000000"}
-        ],
-        "ErrorCode": "",
-        "ReadOnly": false
-      }
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443070",
+      "CloudAuditEvent": "{\"errorCode\":\"0\",\"apiErrorMessage\":\"\",\"actionType\":\"Write\",\"eventName\":\"PutObject\",\"eventSource\":\"cos.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"bucket\",\"resourceName\":\"sysops-lab-demo-1312833792\",\"eventTime\":1797443070}",
+      "ErrorCode": 0,
+      "EventName": "PutObject",
+      "EventSource": "cos.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "ap-guangzhou",
+      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
     },
     {
-      "CloudAuditEvent": {
-        "EventId": "a1b2c3d4-0003",
-        "Username": "lab-operator",
-        "EventTime": 1797474060,
-        "EventName": "GetObject",
-        "EventSource": "cos",
-        "ResourceRegion": "ap-guangzhou",
-        "Resources": [
-          {"ResourceType": "bucket", "ResourceName": "sysops-lab-free-1250000000"}
-        ],
-        "ErrorCode": "",
-        "ReadOnly": true
-      }
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443130",
+      "CloudAuditEvent": "{\"errorCode\":\"0\",\"apiErrorMessage\":\"\",\"actionType\":\"Read\",\"eventName\":\"GetObject\",\"eventSource\":\"cos.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"bucket\",\"resourceName\":\"sysops-lab-demo-1312833792\",\"eventTime\":1797443130}",
+      "ErrorCode": 0,
+      "EventName": "GetObject",
+      "EventSource": "cos.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "ap-guangzhou",
+      "Resources": {"ResourceType": "bucket", "ResourceName": "sysops-lab-demo-1312833792"}
     },
     {
-      "CloudAuditEvent": {
-        "EventId": "a1b2c3d4-0004",
-        "Username": "lab-operator",
-        "EventTime": 1797474120,
-        "EventName": "DescribeInstances",
-        "EventSource": "cvm",
-        "ResourceRegion": "ap-guangzhou",
-        "Resources": [],
-        "ErrorCode": "UnauthorizedOperation",
-        "ReadOnly": true
-      }
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443190",
+      "CloudAuditEvent": "{\"errorCode\":\"AuthFailure.UnauthorizedOperation\",\"apiErrorCode\":4100,\"apiErrorMessage\":\"AuthFailure.UnauthorizedOperation\",\"actionType\":\"Read\",\"eventName\":\"DescribeInstances\",\"eventSource\":\"cvm.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"cvm\",\"resourceName\":\"\",\"eventTime\":1797443190}",
+      "ResourceTypeCn": "云服务器",
+      "ErrorCode": 4100,
+      "EventName": "DescribeInstances",
+      "EventSource": "cvm.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "ap-guangzhou",
+      "Resources": []
     },
     {
-      "CloudAuditEvent": {
-        "EventId": "a1b2c3d4-0005",
-        "Username": "lab-operator",
-        "EventTime": 1797474180,
-        "EventName": "ListPolicies",
-        "EventSource": "cam",
-        "ResourceRegion": "",
-        "Resources": [],
-        "ErrorCode": "UnauthorizedOperation",
-        "ReadOnly": true
-      }
+      "EventId": "",
+      "Username": "lab-operator",
+      "EventTime": "1797443250",
+      "CloudAuditEvent": "{\"errorCode\":\"0\",\"apiErrorMessage\":\"\",\"actionType\":\"Read\",\"eventName\":\"ListPolicies\",\"eventSource\":\"cam.ap-guangzhou.api.tencentyun.com/\",\"resourceType\":\"cam\",\"resourceName\":\"\",\"eventTime\":1797443250}",
+      "ErrorCode": 0,
+      "EventName": "ListPolicies",
+      "EventSource": "cam.ap-guangzhou.api.tencentyun.com/",
+      "ResourceRegion": "",
+      "Resources": []
     }
-  ],
-  "NextToken": null
+  ]
 }

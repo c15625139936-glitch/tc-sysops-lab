@@ -84,8 +84,10 @@ def derive(events: list[dict]) -> dict:
         act = action_of(ev)
         if not act:
             continue
-        code = (ev.get("errorCode") or "").strip()
-        if code in ("UnauthorizedOperation", "AuthFailure", "AuthFailure.UnauthorizedOperation"):
+        code = str(ev.get("errorCode") or "").strip()
+        # 只要这次调用报过错，它就不能用来证明"我需要这个权限"。
+        # 真实云审计的码形如 AuthFailure.UnauthorizedOperation / ERR_4100，不可能穷举。
+        if code:
             denied.append({"action": act, "resource": ev.get("resourceId", ""),
                            "code": code, "time": ev.get("eventTime", "")})
             if act in PRIV_ESCALATION:

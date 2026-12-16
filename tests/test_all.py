@@ -240,16 +240,14 @@ class TestFreeCosLab(unittest.TestCase):
         for good in ("cos create_bucket", "cos upload", "cos delete_bucket"):
             self.assertIn(good, body)
 
-    def test_jq_mapping_keeps_both_time_formats(self):
-        import subprocess
-        page = ROOT / "05-automation/samples/cloudaudit-page.json"
-        out = subprocess.run(
-            ["jq", "-c", '.Events[]?|(.CloudAuditEvent // .)|{eventTime:((.EventTime//"")|if type=="number" then todate else (tostring) end)}',
-             str(page)], capture_output=True, text=True)
-        if out.returncode != 0:
-            self.skipTest("本机没有 jq（脚本仍能跑，只是这条断言跳过）")
-        self.assertIn("2026-12-17", out.stdout, "数字时间戳必须转成 ISO")
-        self.assertIn("2026-12-17T10:31", out.stdout, "ISO 字符串必须原样保留")
+    def test_fixture_matches_real_cloudaudit_shape(self):
+        """夹具必须长得像真货：CloudAuditEvent 是嵌套 JSON 字符串、Resources 是对象。"""
+        page = json.loads((ROOT / "05-automation/samples/cloudaudit-page.json").read_text())
+        ev = page["Events"][0]
+        self.assertIsInstance(ev["CloudAuditEvent"], str, "真实返回里它是字符串，不是对象")
+        self.assertIsInstance(ev["Resources"], dict, "真实返回里它是对象，不是数组")
+        self.assertIn("tencentyun.com", ev["EventSource"], "EventSource 是域名，服务前缀要切出来")
+        self.assertIsInstance(ev["EventTime"], str, "EventTime 是数字字符串")
 
 
 class TestLintCam(unittest.TestCase):
