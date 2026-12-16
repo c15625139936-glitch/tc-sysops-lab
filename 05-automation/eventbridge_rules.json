@@ -1,0 +1,65 @@
+{
+  "note": "事件总线规则：把「云平台事件」直接接到「处置动作」，才叫自动化。注意每条都要有去重与熔断",
+  "rules": [
+    {
+      "name": "cvm-unexpected-reboot",
+      "event_pattern": {
+        "source": [
+          "cvm"
+        ],
+        "type": [
+          "Instance:Rebooted",
+          "Instance:Recovered"
+        ]
+      },
+      "target": {
+        "type": "tat",
+        "template": "collect-evidence"
+      },
+      "guard": {
+        "dedupe_window": "5m",
+        "max_concurrency": 10
+      }
+    },
+    {
+      "name": "clb-unhealthy-target",
+      "event_pattern": {
+        "source": [
+          "clb"
+        ],
+        "type": [
+          "Target:Unhealthy"
+        ]
+      },
+      "target": {
+        "type": "tat",
+        "template": "drain-node"
+      },
+      "guard": {
+        "dedupe_window": "2m",
+        "requires_approval": false,
+        "note": "摘除可自动做：它只是止损，不改变状态。重启和回滚必须人工确认"
+      }
+    },
+    {
+      "name": "cos-public-bucket-detected",
+      "event_pattern": {
+        "source": [
+          "cos"
+        ],
+        "type": [
+          "Bucket:ACLChanged"
+        ]
+      },
+      "target": {
+        "type": "notify",
+        "channel": "安全值班"
+      },
+      "guard": {
+        "severity": "critical",
+        "note": "存储桶变公有读是最高危配置漂移，必须立刻有人看"
+      }
+    }
+  ],
+  "principle": "自动化的边界：只自动做「可逆且不改变业务状态」的动作（摘流、取证、清理可再生文件）；回滚、重启、扩容要人确认"
+}

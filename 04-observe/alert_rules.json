@@ -1,0 +1,94 @@
+{
+  "service": "order-api",
+  "channels": {
+    "page": ["电话", "企业微信-值班群"],
+    "ticket": ["企业微信-运维工单"]
+  },
+  "rules": [
+    {
+      "name": "下单接口 5xx 燃烧速率（1h/5m）",
+      "metric": "error_rate",
+      "expression_type": "burn_rate",
+      "threshold": 14.4,
+      "for": "5m",
+      "severity": "page",
+      "window": "1h",
+      "slo_ref": "/api/order/create",
+      "owner": "order-team",
+      "runbook": "05-automation/runbooks/order-5xx.md"
+    },
+    {
+      "name": "下单接口 5xx 燃烧速率（6h/30m）",
+      "metric": "error_rate",
+      "expression_type": "burn_rate",
+      "threshold": 6,
+      "for": "30m",
+      "severity": "page",
+      "window": "6h",
+      "slo_ref": "/api/order/create",
+      "owner": "order-team",
+      "runbook": "05-automation/runbooks/order-5xx.md"
+    },
+    {
+      "name": "下单接口 P99 延迟",
+      "metric": "latency_p99_ms",
+      "expression_type": "static",
+      "threshold": 300,
+      "unit": "ms",
+      "for": "5m",
+      "severity": "page",
+      "slo_ref": "/api/order/create",
+      "owner": "order-team"
+    },
+    {
+      "name": "DB 连接数使用率",
+      "metric": "db_conn_ratio",
+      "expression_type": "static",
+      "threshold": 0.9,
+      "for": "0s",
+      "severity": "ticket",
+      "owner": "dba",
+      "runbook": "05-automation/runbooks/db-conn.md"
+    },
+    {
+      "name": "全局错误率",
+      "metric": "error_rate",
+      "expression_type": "static",
+      "threshold": 80,
+      "for": "5m",
+      "severity": "page",
+      "owner": "sre",
+      "runbook": "05-automation/runbooks/global-5xx.md"
+    },
+    {
+      "name": "磁盘使用率",
+      "metric": "disk_used_percent",
+      "expression_type": "static",
+      "threshold": 85,
+      "unit": "percent",
+      "for": "10m",
+      "severity": "ticket",
+      "owner": "sre",
+      "runbook": "05-automation/runbooks/disk.md"
+    },
+    {
+      "name": "TLS 证书剩余天数",
+      "metric": "cert_days_left",
+      "expression_type": "static",
+      "threshold": 14,
+      "unit": "days",
+      "for": "1h",
+      "severity": "ticket"
+    },
+    {
+      "name": "Prometheus 抓取失败",
+      "metric": "scrape_up",
+      "expression_type": "static",
+      "threshold": 0,
+      "for": "30s",
+      "severity": "page",
+      "owner": "sre",
+      "runbook": "05-automation/runbooks/scrape.md"
+    }
+  ]
+}

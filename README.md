@@ -1,0 +1,151 @@
+# tc-sysops-lab：一条下单链路，从建起来到被打挂一次再修好
+
+对着**腾讯云运维高级工程师认证**的六个知识域搭的实战项目。它不是一个"演示 demo"，
+而是一套**能本地跑、能验收、能搬到真云**的运维工程：SLO 定义、IaC、数据库、日志、可观测、自动化六块全串在一条业务链路上。
+
+> 目标不是"跑通脚本"，而是让你能回答考卷和面试里真正会问的那句：
+> **「这条链路挂了，你怎么知道？知道之后你怎么判断该止损还是该修？」**
+
+## 为什么是「一条链路 + 一次故障」
+
+六个知识域单看是六门课，串起来只有一条线：**业务目标 → 架构 → 数据 → 证据 → 告警 → 处置**。
+所以项目用一个场景贯穿：`order-api` 下单链路。它有一个 SLO、两台跨 AZ 的 CVM、一个 CLB、一套 MySQL、
+一份脱敏后的日志、一组燃烧率告警、一套 CAM 最小权限。然后在最后 60 分钟注入一次 503 事故，
+让整套系统自己把事故叫出来。
+
+## 快速开始（零成本、不联网）
+
+```bash
+sh scripts/run_all.sh
+```
+
+10 项验收，全绿约 3 秒。要求：Python ≥ 3.9，无第三方依赖。Terraform 可选（没装会自动跳过联网校验）。
+
+## 六域与代码的对应关系
+
+| 知识域 | 权重 | 项目位置 | 可验收的东西 |
+| --- | --- | --- | --- |
+| 系统维护理论 | 4% | `00-slo/`、`docs/00-ownership-maturity.md` | SLI/SLO/错误预算/燃烧率真算；责任共拥矩阵；成熟度自评三问 |
+| 系统生态运营 | 20% | `01-infra/`（VPC/CVM/CLB/CBS/COS）、`network.tf` 的安全组引用 | `check_refs.py` 零 error；`terraform fmt` 一致 |
+| 数据库运维 | 20% | `02-db/`、`slowlog_analyze.py` | 948 条慢日志归并成 4 个指纹，高频 0.22s 查询占 76% 库时间排在首位 |
+| 日志服务 | 16% | `03-logs/`、`etl_desensitize.py`、`docs/03-cls-playbook.md` | 脱敏泄漏 0、幂等命中 0；19 位订单号不被误伤 |
+| 可观测平台 | 20% | `04-observe/`、`slo.py` 的燃烧率 | 健康静默 / 故障 page；规则门禁抓出 5 个错 |
+| 自动化运维 | 20% | `05-automation/`、`06-drill/` | CAM `*:*` 判 critical；故障演练脚本可复现 |
+
+## 七步操作（每步都有验收标准）
+
+### 第 1 步：先定义"什么叫坏"（4% + 贯穿全部）
+
+看 `00-slo/config/slo.json`：三条路由、三个可用性目标、一个 300ms 延迟线。
+
+```bash
+python3 06-drill/gen_traffic.py --out data/healthy.jsonl --days 3 --per-minute 8
+python3 00-slo/slo.py data/healthy.jsonl        # 退出码 0 = 静默
+```
+
+**验收**：三条路由的「预算已烧」都接近 0，三条燃烧率规则全部「静默」。
+
+要点：`4xx` 不算不可用（只有 5xx 算），因为把客户端错误算进 SLO 会掩盖真实故障。
+
+### 第 2 步：造一次事故，看系统自己叫不叫（4% + 20% 可观测）
+
+```bash
+python3 06-drill/gen_traffic.py --out data/fault.jsonl --days 3 --per-minute 8 \
+    --fault-minutes 60 --fault-error 0.5
+python3 00-slo/slo.py data/fault.jsonl          # 退出码 1 = 触发 page
+```
+
+**验收**：输出里出现 `🔥 触发 page`，且 **1h/5m 和 6h/30m 两档同时触发**——这就是多窗口多燃烧率：
+单看短窗会被抖动骗，单看长窗会慢到用户先投诉。
+
+### 第 3 步：把架构写成代码（20% 生态运营）
+
+```bash
+python3 01-infra/check_refs.py 01-infra/     # 0 error
+terraform fmt -check -recursive 01-infra/    # 格式一致
+```
+
+**验收**：0 error。两个 warn 是故意留的教学点——`db_password` 有明文默认值（会随 state 落盘）、
+`backend` 被注释（多人协作会覆盖 state）。上线前这两条必须清掉。
+
+要点：`app_from_lb` 那条规则用**安全组 ID 引用**而不是网段。CLB 扩容换 IP 时规则不用改。
+
+### 第 4 步：数据库不是"配好就完"（20% 数据库）
+
+```bash
+python3 02-db/make_slowlog.py --out data/mysql-slow.log
+python3 02-db/slowlog_analyze.py data/mysql-slow.log
+python3 02-db/slowlog_analyze.py data/mysql-slow.log --sort max   # 换排序，第一名换人
+```
+
+**验收**：默认排序第一名是 900 次 × 0.22s（占 76%）；`--sort max` 第一名是那条 8.2s 报表（只占 9%）。
+**两种排序给出不同结论，这就是为什么要按总耗时排**——按单次最慢去优化，你会修错东西。
+
+### 第 5 步：日志先脱敏，再谈分析（16% 日志）
+
+```bash
+python3 03-logs/etl_desensitize.py 03-logs/samples/access.log -o data/access.clean.log
+python3 03-logs/etl_desensitize.py data/access.clean.log -o /tmp/x.log   # 应命中 0
+```
+
+**验收**：泄漏 0；二次运行命中 0（幂等）；`2026121600012345678` 这个 19 位订单号**原样保留**。
+
+最后一条是重点：脱敏规则写宽了会把订单号切成手机号，业务数据就废了；写窄了会漏身份证。
+用 `(?<!\d)` / `(?!\d)` 卡边界，不要用 `\b`（中文和数字相邻时不可靠）。
+
+### 第 6 步：告警要过门禁（20% 可观测）
+
+```bash
+python3 04-observe/lint_rules.py 04-observe/alert_rules.json --slo 00-slo/config/slo.json
+```
+
+**验收**：退出码 1，抓出 5 个 error —— 缺 runbook、`for=0s`、百分比写成 `80`、缺 owner ×2。
+外加 5 个 warn：长尾指标用了静态阈值、page 的 `for` 太短、`/api/cart` 没有任何告警守着。
+
+改成 0 error 之后，退出码变 0，才能进 CI。**这就是"可观测性即代码"的最小闭环。**
+
+### 第 7 步：权限与演练（20% 自动化 + 贯穿）
+
+```bash
+python3 05-automation/lint_cam.py 05-automation/cam_policies/
+```
+
+**验收**：`over-privileged.json`（`*:*`）判 critical，退出码 1；`ops-minimal.json` 无 critical。
+
+然后读一遍 `docs/06-postmortem.md`，把第 2 步那次事故填进去。
+**注意根因那一栏**：「张三没看文档」不是根因，「文档不是必经路径」才是。
+
+## 目录
+
+```
+00-slo/          SLI/SLO/错误预算/燃烧率（可跑）+ 责任共拥与成熟度
+01-infra/        Terraform：VPC/子网/安全组/CVM/CLB/MySQL/COS/CBS + 离线体检
+02-db/           慢日志归因（可跑）+ 真格式样本 + 备份策略
+03-logs/         ETL 脱敏（可跑）+ CLS 采集配置 + 检索手册
+04-observe/      告警规则（埋了 5 个错）+ 规则门禁（可跑）+ 分层看板
+05-automation/   CAM 策略（好/坏对照）+ 权限门禁（可跑）+ 5 份 runbook
+06-drill/        流量生成器（可跑）+ 演练与复盘
+docs/            责任共拥、成熟度、CLS 手册、可观测分层、复盘模板
+tests/           19 个断言，覆盖上面全部可跑部件
+```
+
+## 什么时候花钱上真云
+
+只有这段需要账号和钱（约 1 小时，几十元）：
+
+```bash
+export TENCENTCLOUD_SECRET_ID=...      # 用子账号，别用主账号
+export TENCENTCLOUD_SECRET_KEY=...
+cd 01-infra && terraform init && terraform plan     # 先看 plan，重点看有没有 0.0.0.0/0:22
+terraform apply -auto-approve
+terraform output verify_commands                    # 按输出逐条验证
+terraform destroy                                   # 当天销毁
+```
+
+**顺序原则**：先本地把门禁跑绿，再上云。上云之后第一件事不是看面板，是跑一遍 `verify_commands`。
+
+## 三个必须记住的结论
+
+1. **告警要从"用户体验层"出，不从"主机指标层"出。** CPU 高不是故障，下单失败才是。
+2. **备份策略不是备份。** 恢复了才算。恢复演练写进清单，不是写进愿望。
+3. **任何一项优化，如果让可靠/安全/成本之一不可逆地变差，那不是优化，是转移风险。**

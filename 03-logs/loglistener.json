@@ -1,0 +1,58 @@
+{
+  "logset": "order-api-logs",
+  "machine_group": "app-az1-az2",
+  "logsets": [
+    {
+      "topic": "order-api-access",
+      "path": "/data/app/logs/access.log",
+      "mode": "tail",
+      "format": "json",
+      "time_key": "ts",
+      "time_format": "%Y-%m-%dT%H:%M:%S.%f%z",
+      "delimiter": "",
+      "enable_metadata": true,
+      "indexes": {
+        "keys": {
+          "route": {
+            "type": "text",
+            "case_sensitive": false
+          },
+          "status": {
+            "type": "long"
+          },
+          "latency_ms": {
+            "type": "double"
+          },
+          "ts": {
+            "type": "text"
+          }
+        },
+        "full_text": {
+          "case_sensitive": false
+        }
+      },
+      "etl": {
+        "task": "mask_pii",
+        "script": "03-logs/etl_desensitize.py",
+        "note": "线上用 CLS 的 ETL 处理任务实现同名规则；本地脚本用来在入库前验证规则不漏、不误伤"
+      },
+      "storage": {
+        "hot_days": 7,
+        "archive_days": 180,
+        "class": "standard"
+      }
+    },
+    {
+      "topic": "order-api-error",
+      "path": "/data/app/logs/error.log",
+      "format": "regex",
+      "regex": "^(?P<ts>\\S+ \\S+) (?P<level>\\w+) (?P<msg>.*)$",
+      "storage": {
+        "hot_days": 30,
+        "archive_days": 365,
+        "class": "standard"
+      },
+      "note": "错误日志全量保留、采样率为 0：算 SLO 的日志不能采样"
+    }
+  ]
+}

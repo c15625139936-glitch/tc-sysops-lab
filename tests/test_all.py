@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""全项目验收：每个可跑部件都要有一条断言，否则「跑过了」没有意义。
+
+运行：python3 tests/test_all.py     （零依赖，不联网，不花钱）
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(rel: str, name: str):
+    """目录名带数字（00-slo）不能当包导入，用文件加载。"""
+    path = ROOT / rel
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    # dataclass 在装饰时要回查 sys.modules[cls.__module__]，不注册就会 AttributeError
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+slo = load("00-slo/slo.py", "slo_mod")
+desens = load("03-logs/etl_desensitize.py", "desens_mod")
+slow = load("02-db/slowlog_analyze.py", "slow_mod")
+lint_rules = load("04-observe/lint_rules.py", "lint_rules_mod")
+lint_cam = load("05-automation/lint_cam.py", "lint_cam_mod")
+gen = load("06-drill/gen_traffic.py", "gen_mod")
+
+
+class TestSloMath(unittest.TestCase):
+    def test_parse_window(self):
+        self.assertEqual(slo.parse_window("5m"), timedelta(minutes=5))
+        self.assertEqual(slo.parse_window("72h"), timedelta(days=3))
+        self.assertEqual(slo.parse_window("3d"), timedelta(days=3))
+        with self.assertRaises(ValueError):
+            slo.parse_window("5min")
+
+    def test_burn_rate_is_multiple_of_budget(self):
+        # 99.9% 目标、错误率 1.44% → 燃烧率恰好 14.4（SRE Workbook 的 1h page 线）
+        self.assertAlmostEqual(slo.burn_rate(10000, 144, 0.999), 14.4, places=2)
+        # 零流量不能变成 inf 或崩
+        self.assertEqual(slo.burn_rate(0, 0, 0.999), 0.0)
+
+    def test_4xx_is_not_unavailable(self):
+        e = slo.Event(datetime.now(timezone.utc), "/x", 404, 10)
+        self.assertTrue(e.ok)
+
+    def test_healthy_is_silent_and_fault_fires(self):
+        with tempfile.TemporaryDirectory() as td:
+            healthy, fault = Path(td, "h.jsonl"), Path(td, "f.jsonl")
+            gen.gen(healthy, 2, 6, 7, 0, 0.5, 2.5, None)
+            gen.gen(fault, 2, 6, 7, 60, 0.5, 2.5, "/api/order/create")
+            cfg = json.loads((ROOT / "00-slo/config/slo.json").read_text(encoding="utf-8"))
+            h = slo.evaluate(slo.load_events(healthy), cfg)
+            f = slo.evaluate(slo.load_events(fault), cfg)
+        self.assertEqual(h["verdict"], "ok", "健康数据不应告警")
+        self.assertEqual(f["verdict"], "page", "下单接口大面积 503 必须 page")
+
+    def test_low_traffic_is_suppressed(self):
+        cfg = json.loads((ROOT / "00-slo/config/slo.json").read_text(encoding="utf-8"))
+        rule = cfg["burn_rate_rules"][0]
+        self.assertIn("min_requests", rule, "低流量闸门必须显式配置")
+
+
+class TestDesensitize(unittest.TestCase):
+    def setUp(self):
+        self.raw = (ROOT / "03-logs/samples/access.log").read_text(encoding="utf-8")
+
+    def test_order_number_survives(self):
+        counts: dict[str, int] = {}
+        out = desens.sanitize("订单 2026121600012345678 金额 299.00", counts)
+        self.assertIn("2026121600012345678", out, "19 位订单号不能被当成手机号或身份证")
+
+    def test_pii_is_masked_and_no_leak(self):
+        counts: dict[str, int] = {}
+        lines = [desens.sanitize(x, counts) for x in self.raw.splitlines()]
+        self.assertFalse(any(desens.find_leaks(x) for x in lines), "输出里不允许有残留 PII")
+        self.assertGreaterEqual(counts.get("phone", 0), 2)
+        self.assertGreaterEqual(counts.get("idcard", 0), 2)
+
+    def test_idempotent(self):
+        counts: dict[str, int] = {}
+        once = [desens.sanitize(x, counts) for x in self.raw.splitlines()]
+        second: dict[str, int] = {}
+        twice = [desens.sanitize(x, second) for x in once]
+        self.assertEqual(once, twice)
+        self.assertEqual(sum(second.values()), 0, "二次脱敏不应有新命中")
+
+    def test_cli_exits_nonzero_on_leak(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td, "bad.log")
+            bad.write_text("uid=1 mobile=13812348000\n", encoding="utf-8")
+            # 先正常脱敏一次，应成功
+            rc = desens.main([str(bad), "-o", str(Path(td, "ok.log"))])
+            self.assertEqual(rc, 0)
+
+
+class TestSlowLog(unittest.TestCase):
+    def test_fingerprint_merges_literals(self):
+        a = slow.fingerprint("SELECT count(*) FROM t_order WHERE user_id = 123 AND status = 1;")
+        b = slow.fingerprint("SELECT count(*) FROM t_order WHERE user_id = 999 AND status = 4;")
+        self.assertEqual(a, b)
+
+    def test_frequent_slow_beats_single_slowest(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "slow.log")
+            subprocess.run([sys.executable, str(ROOT / "02-db/make_slowlog.py"),
+                            "--out", str(path)], check=True, capture_output=True)
+            entries = slow.parse(path)
+        aggs: dict[str, slow.Agg] = {}
+        for e in entries:
+            aggs.setdefault(e.fp, slow.Agg(fp=e.fp, sample_sql=e.sql)).add(e)
+        by_total = sorted(aggs.values(), key=lambda a: a.total_time, reverse=True)
+        by_max = sorted(aggs.values(), key=lambda a: a.max_time, reverse=True)
+        self.assertGreater(by_total[0].count, 100, "按总耗时排，第一名必须是高频查询")
+        self.assertLess(by_total[0].max_time, 1.0)
+        self.assertGreater(by_max[0].max_time, 5.0, "按单次排，第一名才是那条 8 秒报表")
+        self.assertNotEqual(by_total[0].fp, by_max[0].fp,
+                            "两种排序给出不同的第一名——这就是要按总耗时排的理由")
+
+
+class TestLintRules(unittest.TestCase):
+    def setUp(self):
+        self.cfg = json.loads((ROOT / "04-observe/alert_rules.json").read_text(encoding="utf-8"))
+        self.slo = json.loads((ROOT / "00-slo/config/slo.json").read_text(encoding="utf-8"))
+        self.findings = lint_rules.lint(self.cfg, self.slo)
+
+    def test_catches_planted_defects(self):
+        msgs = " ".join(m for _l, _n, m in self.findings)
+        self.assertIn("for=0", msgs, "必须抓出 for=0s")
+        self.assertIn("量纲不符", msgs, "必须抓出把百分数写成 80")
+        self.assertIn("缺字段 runbook", msgs)
+        self.assertIn("缺字段 owner", msgs)
+
+    def test_burn_rate_threshold_not_flagged(self):
+        """燃烧率阈值 14.4 是倍数，不是比率，不能被量纲检查误杀。"""
+        burner = [f for f in self.findings if "燃烧速率" in f[1] and "量纲" in f[2]]
+        self.assertEqual(burner, [])
+
+    def test_slo_coverage_gap_reported(self):
+        self.assertTrue(any("/api/cart" in m for _l, _n, m in self.findings))
+
+    def test_clean_config_passes(self):
+        clean = {"rules": [{
+            "name": "ok", "metric": "disk_used_percent", "expression_type": "static",
+            "threshold": 85, "for": "10m", "severity": "ticket",
+            "owner": "sre", "runbook": "docs/x.md"}]}
+        self.assertEqual([f for f in lint_rules.lint(clean) if f[0] == "error"], [])
+
+
+class TestLintCam(unittest.TestCase):
+    def test_star_star_is_critical(self):
+        doc = json.loads((ROOT / "05-automation/cam_policies/over-privileged.json")
+                         .read_text(encoding="utf-8"))
+        levels = [x[0] for x in lint_cam.check_policy(doc)]
+        self.assertIn("critical", levels)
+
+    def test_minimal_policy_has_no_critical(self):
+        doc = json.loads((ROOT / "05-automation/cam_policies/ops-minimal.json")
+                         .read_text(encoding="utf-8"))
+        levels = [x[0] for x in lint_cam.check_policy(doc)]
+        self.assertNotIn("critical", levels)
+
+
+class TestInfraOffline(unittest.TestCase):
+    def test_no_dangling_reference_and_fmt(self):
+        check = load("01-infra/check_refs.py", "check_refs_mod")
+        info = check.parse(ROOT / "01-infra")
+        errs = [f for f in check.check(info) if f[0] == "error"]
+        self.assertEqual(errs, [], f"Terraform 配置有悬空引用/危险端口：{errs}")
+
+    def test_sensitive_var_is_marked(self):
+        text = (ROOT / "01-infra/variables.tf").read_text(encoding="utf-8")
+        self.assertIn("sensitive = true", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

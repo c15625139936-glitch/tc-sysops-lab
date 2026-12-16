@@ -1,0 +1,15 @@
+2026-12-16 10:02:11 INFO  req=8821 route=/api/order/create uid=302917445 status=200 cost=141ms
+2026-12-16 10:02:12 INFO  user login mobile=13812348000 email=zhang.san@example.com ip=10.2.3.41
+2026-12-16 10:02:13 INFO  order=2026121600012345678 amount=299.00 buyer_idcard=110101199003071234
+2026-12-16 10:02:14 INFO  pay callback card=6217001234567890123 bank=cmb status=ok
+2026-12-16 10:02:15 INFO  db query slow sql_id=7731 cost=1820ms table=t_order rows=1240000
+2026-12-16 10:02:16 WARN  upstream retry token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 attempt=2
+2026-12-16 10:02:17 INFO  req=8822 route=/api/cart uid=302917446 status=200 cost=88ms
+2026-12-16 10:02:18 ERROR auth failed Authorization: Bearer sk-live-9f8e7d6c5b4a3210 status=401
+2026-12-16 10:02:19 INFO  ship notify tel=13900001111 addr=广东省深圳市南山区科技园
+2026-12-16 10:02:20 INFO  batch settle 2026121600012345679 amount=1280.50
+2026-12-16 10:02:21 INFO  req=8823 route=/api/user/profile uid=302917447 status=200 cost=41ms
+2026-12-16 10:02:22 INFO  metrics qps=1820 p99=240ms err_rate=0.03%
+2026-12-16 10:02:23 INFO  export csv by 440301198512091234 rows=8821
+2026-12-16 10:02:24 INFO  retry with password=hunter2xyz and secret=abcdef123456
+2026-12-16 10:02:25 INFO  trace=8f2c-11ab-4d0e span=order.create duration=151ms host=10.2.3.99

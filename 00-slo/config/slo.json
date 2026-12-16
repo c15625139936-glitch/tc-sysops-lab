@@ -1,0 +1,42 @@
+{
+  "service": "order-api",
+  "window_days": 30,
+  "availability_target": 0.999,
+  "burn_rate_rules": [
+    {
+      "long": "1h",
+      "short": "5m",
+      "threshold": 14.4,
+      "action": "page",
+      "min_requests": 20
+    },
+    {
+      "long": "6h",
+      "short": "30m",
+      "threshold": 6,
+      "action": "page",
+      "min_requests": 20
+    },
+    {
+      "long": "72h",
+      "short": "6h",
+      "threshold": 1,
+      "action": "ticket",
+      "min_requests": 20
+    }
+  ],
+  "routes": {
+    "/api/cart": {
+      "availability": 0.9995,
+      "latency_ms": 150
+    },
+    "/api/order/create": {
+      "availability": 0.999,
+      "latency_ms": 300
+    },
+    "/api/user/profile": {
+      "availability": 0.99,
+      "latency_ms": 500
+    }
+  }
+}

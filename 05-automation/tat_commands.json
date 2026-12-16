@@ -1,0 +1,48 @@
+{
+  "note": "TAT 自动化助手命令模板。所有命令必须幂等 + 有超时，否则一次失败会卡住整批机器",
+  "templates": [
+    {
+      "name": "collect-evidence",
+      "description": "故障现场取证：先取证再重启，重启会销毁证据",
+      "timeout": 60,
+      "commands": [
+        "date -Is",
+        "uptime",
+        "free -m",
+        "df -h /",
+        "ss -s",
+        "tail -n 500 /data/app/logs/error.log | grep -i -E 'error|exception|timeout' | tail -n 100",
+        "ps -eo pid,pcpu,pmem,etime,cmd --sort=-pcpu | head -n 15"
+      ]
+    },
+    {
+      "name": "rollback",
+      "description": "回滚到上一个 release；切软链是原子操作，比覆盖文件安全",
+      "timeout": 300,
+      "commands": [
+        "set -e",
+        "cd /data/app && ln -sfn releases/$(ls -1 releases | sort -r | sed -n 2p) current",
+        "systemctl restart order-api",
+        "sleep 5 && curl -fsS http://127.0.0.1:8080/healthz"
+      ]
+    },
+    {
+      "name": "drain-node",
+      "description": "从 CLB 摘除本机（止血第一步），失败不阻塞",
+      "timeout": 90,
+      "commands": [
+        "tccli clb DeregisterTargets --LoadBalancerId $CLB_ID --ListenerId $LISTENER_ID --Targets '[{\"InstanceId\":\"'$INSTANCE_ID'\",\"Port\":8080,\"Weight\":0}]' || true"
+      ]
+    },
+    {
+      "name": "disk-guard",
+      "description": "磁盘到 85% 的自动处置：只清可再生的东西",
+      "timeout": 120,
+      "commands": [
+        "journalctl --vacuum-size=500M",
+        "find /data/app/logs -name '*.log.*' -mtime +3 -delete",
+        "find /tmp -type f -mtime +7 -delete 2>/dev/null || true"
+      ]
+    }
+  ]
+}

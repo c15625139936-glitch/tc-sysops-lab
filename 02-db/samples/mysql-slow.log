@@ -1,0 +1,65 @@
+# Time: 2026-12-16T10:00:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.10  Id: 1000
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917400 AND status = 1;
+# Time: 2026-12-16T10:01:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.11  Id: 1001
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917401 AND status = 1;
+# Time: 2026-12-16T10:02:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.12  Id: 1002
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917402 AND status = 1;
+# Time: 2026-12-16T10:03:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.13  Id: 1003
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917403 AND status = 1;
+# Time: 2026-12-16T10:04:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.14  Id: 1004
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917404 AND status = 1;
+# Time: 2026-12-16T10:05:00.100000+08:00
+# User@Host: app[shop] @ 10.2.3.10  Id: 1005
+# Query_time: 0.22  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302917405 AND status = 1;
+# Time: 2026-12-16T11:00:00.200000+08:00
+# User@Host: app[bi] @ 10.2.3.11  Id: 1006
+# Query_time: 8.412  Lock_time: 0.001 Rows_sent: 120  Rows_examined: 5200000
+SET timestamp=1766000000;
+SELECT * FROM t_order o JOIN t_order_item i ON o.id = i.order_id WHERE o.created_at >= '2026-11-01' ORDER BY o.created_at DESC LIMIT 200;
+# Time: 2026-12-16T11:05:00.300000+08:00
+# User@Host: app[shop] @ 10.2.3.12  Id: 1007
+# Query_time: 1.9  Lock_time: 0.001 Rows_sent: 8  Rows_examined: 890000
+SET timestamp=1766000000;
+SELECT id,name FROM t_user WHERE name LIKE '%张%';
+# Time: 2026-12-16T11:10:00.400000+08:00
+# User@Host: app[shop] @ 10.2.3.13  Id: 1008
+# Query_time: 0.74  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 12000
+SET timestamp=1766000000;
+SELECT * FROM t_cart WHERE user_id = 302917888;
+# Time: 2026-12-16T12:00:00.500000+08:00
+# User@Host: app[shop] @ 10.2.3.14  Id: 1009
+# Query_time: 0.19  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302918000 AND status = 2;
+# Time: 2026-12-16T12:01:00.500000+08:00
+# User@Host: app[shop] @ 10.2.3.10  Id: 1010
+# Query_time: 0.19  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302918001 AND status = 2;
+# Time: 2026-12-16T12:02:00.500000+08:00
+# User@Host: app[shop] @ 10.2.3.11  Id: 1011
+# Query_time: 0.19  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302918002 AND status = 2;
+# Time: 2026-12-16T12:03:00.500000+08:00
+# User@Host: app[shop] @ 10.2.3.12  Id: 1012
+# Query_time: 0.19  Lock_time: 0.001 Rows_sent: 1  Rows_examined: 2400
+SET timestamp=1766000000;
+SELECT count(*) FROM t_order WHERE user_id = 302918003 AND status = 2;

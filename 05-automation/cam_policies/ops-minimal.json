@@ -1,0 +1,36 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": [
+        "cvm:DescribeInstances",
+        "cvm:RebootInstances",
+        "cvm:StartInstances",
+        "cls:SearchLog",
+        "cls:DescribeTopics"
+      ],
+      "resource": [
+        "qcs::cvm:ap-guangzhou:uin/:instance/*",
+        "qcs::cls:ap-guangzhou:uin/:topic/order-api-*"
+      ]
+    },
+    {
+      "effect": "allow",
+      "action": [
+        "monitor:GetMonitorData",
+        "tat:RunCommand"
+      ],
+      "resource": [
+        "*"
+      ],
+      "condition": {
+        "ip_equal": {
+          "qcs:ip": [
+            "203.0.113.0/24"
+          ]
+        }
+      }
+    }
+  ]
+}

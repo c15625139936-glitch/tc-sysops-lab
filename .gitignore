@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+data/
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.backup
+.DS_Store
