@@ -24,18 +24,23 @@ WAIT_MAX=${LAB_WAIT:-720}          # 审计事件延迟 5-10 分钟，最多等 
 DRY=0
 KEEP=0
 USER_FILTER=""
+DEBUG_MAP=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --keep) KEEP=1 ;;
     --wait) shift; WAIT_MAX=$1 ;;
     --user) shift; USER_FILTER=$1 ;;          # 只看某个身份的事件，默认全部
+    --debug-map) DEBUG_MAP=1 ;;               # 打印第一条原始事件，排查字段对不上
     *) echo "未知参数：$1"; exit 2 ;;
   esac
   shift
 done
 
 STAMP=$(date +%m%d%H%M)
+RUN_START=$(date +%s)              # 本次实验起点：审计只取这之后的事件，否则上一轮的历史会污染倒推
+SINCE=$((RUN_START-120))           # 往回 120 秒容时钟偏差；dry-run 时被置 0
+
 BUCKET_FILE="$ROOT/data/.cos-lab-bucket"
 BUCKET=""   # 真正的名字在 1/6 段拼：COS 要求 <name>-<APPID>
 AUDIT="$ROOT/data/audit-real.jsonl"
@@ -47,12 +52,14 @@ def firstres: (.Resources // {}) | if type=="array" then (.[0] // {}) else . end
 .Events[]?
 | select($user == "" or ((.Username // "") == $user))
 | (.CloudAuditEvent | parsed) as $c
+| select($since == 0 or (((.EventTime // $c.eventTime // "0") | tostring | (tonumber? // 0)) >= $since))
 | firstres as $r
 | ((.EventSource // $c.eventSource // "") | tostring) as $es
 | (if $es == "" then "" else ($es | split(".")[0] | ascii_downcase) end) as $svc0
 | (($r.ResourceType // $c.resourceType // "*") | tostring) as $rt0
 | (if $svc0 == "" then ($rt0 | ascii_downcase) else $svc0 end) as $svc
 | (if $svc == "cos" then "bucket" else $rt0 end) as $rt
+| (if $svc == "" then "unknown" else $svc end) as $svc
 | (($r.ResourceName // $c.resourceName // "") | tostring) as $rid0
 | (if $svc == "cos" and ($rid0 | contains("/")) then ($rid0 | split("/") | last) else $rid0 end) as $rid
 | {
@@ -100,6 +107,7 @@ trap cleanup EXIT INT TERM
 say "0/6 前置检查"
 mkdir -p "$ROOT/data"
 AUDIT_ARGS=""
+[ "$DRY" = "1" ] && SINCE=0
 if [ "$DRY" = "1" ]; then
   ok "dry-run：跳过账号与网络，直接用夹具验证管道"
 else
@@ -132,6 +140,7 @@ else
   ok "审计接口可用"
 fi
 
+[ "$DRY" = "1" ] && SINCE=0
 if [ "$DRY" = "1" ]; then
   say "1-3/6 建桶 / 上传 / 越权探测 —— dry-run 跳过"
   ok "真实执行时会 PutBucket → PutObject×3 → 一次 cvm:DescribeInstances（应被拒，制造拒绝事件）"
@@ -175,11 +184,12 @@ else
 fi
 
 say "4/6 等审计落库并导出（官方延迟 5–10 分钟，这里最多等 $WAIT_MAX 秒）"
-END=$(date +%s); START=$((END-7200))
+END=$(date +%s); START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧账
 : > "$AUDIT"
 waited=0
+[ "$DRY" = "1" ] && SINCE=0
 if [ "$DRY" = "1" ]; then
-  jq -c --arg user "$USER_FILTER" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
+  jq -c --arg user "$USER_FILTER" --argjson since "$SINCE" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
   ok "从夹具映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
 else
   while [ "$waited" -lt "$WAIT_MAX" ]; do
@@ -194,7 +204,10 @@ else
           --MaxResults 50 --region "$REGION" $AUDIT_ARGS \
           > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
       fi
-      jq -c --arg user "$USER_FILTER" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
+      if [ "$DEBUG_MAP" = "1" ] && [ ! -s "$AUDIT" ]; then
+        printf '  [debug] 原始首条：%s\n' "$(jq -c '.Events[0] | {EventName, EventSource, Resources, ErrorCode, EventTime}' "$ROOT/data/.page.json" 2>/dev/null | cut -c1-300)"
+      fi
+      jq -c --arg user "$USER_FILTER" --argjson since "$SINCE" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
       TOKEN=$(jq -r '.NextToken // empty' "$ROOT/data/.page.json" 2>/dev/null || true)
       [ -z "$TOKEN" ] && break
     done
@@ -210,9 +223,15 @@ fi
 
 # 轮询会把同一段时间的事件反复拉回来，先去重再倒推，否则"次数"全是假的
 if [ -s "$AUDIT" ]; then
-  jq -s 'unique_by([.eventName,.eventTime,.resourceId])|.[]' -c "$AUDIT" > "$AUDIT.dedup" \
+  # 顺手丢掉「工具自己」的调用：审计查询和取身份不是业务动作，倒推进策略里就是自证循环
+  jq -s 'unique_by([.eventName,.eventTime,.resourceId])
+         | map(select((.eventSource + ":" + .eventName) as $a
+                      | ["cloudaudit:LookUpEvents", "sts:GetCallerIdentity"] | index($a) | not))
+         | .[]' -c "$AUDIT" > "$AUDIT.dedup" \
     && mv "$AUDIT.dedup" "$AUDIT"
   ok "去重后 ${USER_FILTER:-全部身份} 共 $(wc -l < "$AUDIT" | tr -d ' ') 条"
+  UNK=$(jq -r 'select(.eventSource=="unknown") | .eventName' "$AUDIT" 2>/dev/null | sort -u | tr '\n' ' ')
+  [ -n "$UNK" ] && printf '  ⚠ 这些事件认不出服务名（事件里的 EventSource 是空的）：%s\n    加 --debug-map 重跑，把 [debug] 那行贴出来即可定位\n' "$UNK"
 fi
 
 say "5/6 倒推 + 门禁"

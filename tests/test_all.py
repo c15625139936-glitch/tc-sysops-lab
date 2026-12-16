@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -242,6 +243,51 @@ class TestFreeCosLab(unittest.TestCase):
         pol = mod.derive(ev)
         self.assertEqual(len(pol["_denied"]), 0, "资源不存在不是权限缺口")
         self.assertEqual(len(pol["_errored"]), 1)
+
+    def test_real_run_ignores_stale_events(self):
+        """真跑路径的窗口必须是本次实验，不能把上一轮的历史事件吸进倒推。"""
+        import json as _json, os, subprocess, tempfile, time
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            now = int(time.time())
+            page = {"Events": [
+                {"Username": "lionc", "EventTime": str(now - 30), "EventName": "PutObject",
+                 "EventSource": "", "ErrorCode": 0, "ResourceRegion": "ap-guangzhou",
+                 "CloudAuditEvent": _json.dumps({"actionType": "Write", "resourceType": "cos"}),
+                 "Resources": {"ResourceType": "cos",
+                               "ResourceName": "prefix//1312833792/sysops-lab-now-1312833792/lab-1.txt"}},
+                {"Username": "lionc", "EventTime": str(now - 3600), "EventName": "PutBucket",
+                 "EventSource": "", "ErrorCode": 0, "ResourceRegion": "ap-guangzhou",
+                 "CloudAuditEvent": _json.dumps({"actionType": "Write", "resourceType": "cos"}),
+                 "Resources": {"ResourceType": "cos",
+                               "ResourceName": "prefix//1312833792/sysops-lab-old-1312833792/"}},
+            ]}
+            (td / "page.json").write_text(_json.dumps(page))
+            (td / "fakebin").mkdir()
+            stub = td / "fakebin/tccli"
+            stub.write_text("""#!/bin/sh
+case "$1 $2" in
+  "cos create_bucket"|"cos upload"|"cos delete"|"cos delete_bucket") exit 0 ;;
+  "cvm DescribeInstances") echo "AuthFailure.UnauthorizedOperation" >&2; exit 255 ;;
+  "cloudaudit LookUpEvents") cat "%s" ;;
+  *) exit 0 ;;
+esac
+""" % (td / "page.json"))
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
+                       LAB_APPID="1312833792", LAB_WAIT="10", LAB_REGION="ap-guangzhou")
+            for k in ("TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY"):
+                env[k] = "dummy"
+            r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--user", "lionc"],
+                               capture_output=True, text=True, timeout=180, env=env)
+            out = r.stdout + r.stderr
+            self.assertIn("已捕获 cos 事件", out, out[-800:])
+            lines = [json.loads(l) for l in
+                     (ROOT / "data/audit-real.jsonl").read_text().strip().splitlines()]
+            self.assertEqual(len(lines), 1, f"1 小时前的旧事件应被窗口挡掉：{lines}")
+            self.assertEqual(lines[0]["eventSource"], "cos")
+            self.assertEqual(lines[0]["resourceType"], "bucket")
+            self.assertEqual(lines[0]["resourceId"], "lab-1.txt")
 
     def test_dry_run_end_to_end(self):
         import subprocess
