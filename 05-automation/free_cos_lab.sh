@@ -82,7 +82,7 @@ mkdir -p "$ROOT/data"
 if [ "$DRY" = "1" ]; then
   ok "dry-run：跳过账号与网络，直接用夹具验证管道"
 else
-  command -v tccli >/dev/null 2>&1 || { bad "没装 tccli：pipx install tccli"; exit 1; }
+  command -v tccli >/dev/null 2>&1 || { bad "没装 tccli（brew 没这个 formula）：brew install pipx && pipx install tccli"; exit 1; }
   ok "tccli $(tccli --version 2>/dev/null | head -1)"
   [ -n "${TENCENTCLOUD_SECRET_ID:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_ID（务必用子账号）"; exit 1; }
   [ -n "${TENCENTCLOUD_SECRET_KEY:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_KEY"; exit 1; }

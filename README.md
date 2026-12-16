@@ -157,7 +157,18 @@ sh 05-automation/free_cos_lab.sh              # 真跑：建桶 → 传 3 个 1K
 为什么账单恒为 0：CAM 与 CloudAudit 永久免费；3 个 1KB 对象的存储费是 1e-6 元量级，被新用户免费额度覆盖；
 脚本 `trap EXIT` 里删对象 + 删桶，账号不留资源。要留证据就加 `--keep`，它会把桶名打出来提醒你删。
 
-真跑需要：`pipx install tccli` + **子账号**密钥（`TENCENTCLOUD_SECRET_ID/KEY`）。
+真跑需要 **子账号**密钥（`TENCENTCLOUD_SECRET_ID/KEY`）。tccli 是 pip 包，`brew` 里没有：
+
+```bash
+brew install pipx && pipx ensurepath && pipx install tccli    # 重开终端后 tccli 才在 PATH
+IP=$(curl -s ifconfig.me)
+jq --arg ip "$IP/32" '.statement[0].condition.ip_equal["qcs:ip"]=[$ip]' \
+   05-automation/cam_policies/cos-free-lab.bootstrap.json > /tmp/cos-lab.json
+tccli cam CreatePolicy --policyName cos-free-lab --policyDocument "$(cat /tmp/cos-lab.json)"
+```
+
+`cos-free-lab.bootstrap.json` 本身就是个正面样本：动作全是具体 API、资源收敛到 `sysops-lab-*` 前缀、
+带 `qcs:ip` 条件，所以门禁给它 `0/0/0/0`。
 脚本第 3 步故意调一次 `cvm:DescribeInstances`，被拒才是对的——那是你的第一条
 `UnauthorizedOperation` 事件，收敛闭环就靠它。
 

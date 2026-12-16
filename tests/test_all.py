@@ -210,6 +210,15 @@ class TestDerivePolicy(unittest.TestCase):
             self.assertIn("ip_equal", s["condition"])
 
 
+class TestBootstrapPolicy(unittest.TestCase):
+    """文档里给的引导策略必须自己过门禁——否则是在教坏东西。"""
+
+    def test_bootstrap_is_clean(self):
+        doc = json.loads((ROOT / "05-automation/cam_policies/cos-free-lab.bootstrap.json").read_text())
+        findings = lint_cam.check_policy(doc)
+        self.assertEqual(findings, [], f"引导策略不该有问题：{findings}")
+
+
 class TestFreeCosLab(unittest.TestCase):
     """零成本真机实验：dry-run 必须在不碰账号的前提下跑通整条管道。"""
 
