@@ -147,6 +147,20 @@ CAM 与 CloudAudit 都永久免费，所以拿它们做演练，账单恒为 0�
 
 结论：**"三个抓手"根本不需要买服务器**。它练的是读日志、倒推、复检三件事，不是 CVM 本身。
 
+### 零成本真机实验（要真实 cos:PutObject 事件，但不想花钱）
+
+```bash
+sh 05-automation/free_cos_lab.sh --dry-run    # 先验管道，不碰账号
+sh 05-automation/free_cos_lab.sh              # 真跑：建桶 → 传 3 个 1KB 对象 → 越权探测 → 等审计 → 倒推 → 删桶
+```
+
+为什么账单恒为 0：CAM 与 CloudAudit 永久免费；3 个 1KB 对象的存储费是 1e-6 元量级，被新用户免费额度覆盖；
+脚本 `trap EXIT` 里删对象 + 删桶，账号不留资源。要留证据就加 `--keep`，它会把桶名打出来提醒你删。
+
+真跑需要：`pipx install tccli` + **子账号**密钥（`TENCENTCLOUD_SECRET_ID/KEY`）。
+脚本第 3 步故意调一次 `cvm:DescribeInstances`，被拒才是对的——那是你的第一条
+`UnauthorizedOperation` 事件，收敛闭环就靠它。
+
 ## 三个抓手怎么落地（对应 CAM 的动作 / 资源 / 条件）
 
 1. **动作收敛**：`*:*` → `cvm:*` → `cvm:StartInstances`。用 `derive_policy.py` 从 `eventSource` 取服务前缀、

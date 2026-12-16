@@ -1,0 +1,166 @@
+#!/bin/sh
+# 零成本真机实验：用 COS 免费额度产生真实的 cos:PutObject 事件，
+# 再从 CloudAudit 把它倒推成最小权限策略。
+#
+# 为什么这样就够：
+#   - CAM / CloudAudit 本身永久免费；
+#   - 只传 3 个 ≤1KB 的文本对象，存储费按 GB/月 计，1KB 量级是 1e-6 元；
+#   - 建完删完，账号里不留资源，账单不会自己长大。
+#
+# 用法：
+#   sh 05-automation/free_cos_lab.sh --dry-run     # 不碰账号，先验证整条管道通不通
+#   sh 05-automation/free_cos_lab.sh               # 真跑，结束自动删桶
+#   sh 05-automation/free_cos_lab.sh --keep        # 保留桶和对象（调试用，记得自己删）
+#
+# 前置：装 tccli，且用「只有 COS 权限的子账号」密钥
+#   pipx install tccli   # 或 pip install tccli
+#   export TENCENTCLOUD_SECRET_ID=...       # 子账号，不是主账号
+#   export TENCENTCLOUD_SECRET_KEY=...
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REGION=${LAB_REGION:-ap-guangzhou}
+WAIT_MAX=${LAB_WAIT:-720}          # 审计事件延迟 5-10 分钟，最多等 12 分钟
+DRY=0
+KEEP=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --keep) KEEP=1 ;;
+    --wait) shift; WAIT_MAX=$1 ;;
+    *) echo "未知参数：$1"; exit 2 ;;
+  esac
+  shift
+done
+
+STAMP=$(date +%m%d%H%M)
+BUCKET_FILE="$ROOT/data/.cos-lab-bucket"
+BUCKET="sysops-lab-$STAMP-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+AUDIT="$ROOT/data/audit-real.jsonl"
+
+# CloudAudit → 我们脚本的 jsonl 格式。字段名做兼容，ClouAudit 各版本略有差异。
+JQ_MAP='
+def ts: if type=="number" then todate else (tostring) end;
+.Events[]?
+| (.CloudAuditEvent // .)
+| {
+    eventName:    (.EventName // .eventName // ""),
+    eventSource:  (.EventSource // .ServiceName // .eventSource // ""),
+    resourceType: (.Resources[0].ResourceType // "*"),
+    resourceId:   (.Resources[0].ResourceName // ""),
+    region:       (.ResourceRegion // .Region // ""),
+    errorCode:    (.ErrorCode // ""),
+    eventTime:    ((.EventTime // "") | ts),
+    isRead:       ((.ReadOnly // false) | if type=="string" then (.=="true") else . end)
+  }'
+
+say() { printf '\n\033[1m──── %s ────\033[0m\n' "$1"; }
+ok()  { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+bad() { printf '  \033[31m✗\033[0m %s\n' "$1"; }
+
+cleanup() {
+  if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ]; then
+    [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos DeleteBucket --Bucket %s --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
+    return 0
+  fi
+  say "清理（这一步才是「不花钱」的关键）"
+  for f in lab-1.txt lab-2.txt lab-3.txt; do
+    tccli cos DeleteObject --Bucket "$BUCKET" --Key "$f" --region "$REGION" >/dev/null 2>&1 \
+      && ok "删除对象 $f" || true
+  done
+  if tccli cos DeleteBucket --Bucket "$BUCKET" --region "$REGION" >/dev/null 2>&1; then
+    ok "删除桶 $BUCKET"
+    rm -f "$BUCKET_FILE"
+  else
+    bad "删除桶失败（可能有未清对象/版本控制）。手动清：tccli cos DeleteBucket --Bucket $BUCKET --region $REGION"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+say "0/6 前置检查"
+mkdir -p "$ROOT/data"
+if [ "$DRY" = "1" ]; then
+  ok "dry-run：跳过账号与网络，直接用夹具验证管道"
+else
+  command -v tccli >/dev/null 2>&1 || { bad "没装 tccli：pipx install tccli"; exit 1; }
+  ok "tccli $(tccli --version 2>/dev/null | head -1)"
+  [ -n "${TENCENTCLOUD_SECRET_ID:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_ID（务必用子账号）"; exit 1; }
+  [ -n "${TENCENTCLOUD_SECRET_KEY:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_KEY"; exit 1; }
+  ok "密钥已就位：${TENCENTCLOUD_SECRET_ID:0:8}…（子账号？确认一下）"
+  ok "地域 $REGION"
+fi
+
+if [ "$DRY" = "1" ]; then
+  say "1-3/6 建桶 / 上传 / 越权探测 —— dry-run 跳过"
+  ok "真实执行时会 PutBucket → PutObject×3 → 一次 cvm:DescribeInstances（应被拒，制造拒绝事件）"
+  cp "$ROOT/05-automation/samples/cloudaudit-page.json" "$ROOT/data/.page.json"
+else
+  say "1/6 建桶（私有读写，不开版本控制、不开静态网站）"
+  tccli cos PutBucket --Bucket "$BUCKET" --ACL private --region "$REGION" >/dev/null
+  printf '%s' "$BUCKET" > "$BUCKET_FILE"
+  ok "桶 $BUCKET（名已记在 data/.cos-lab-bucket，便于事后核对）"
+
+  say "2/6 上传 3 个 ≤1KB 对象（存储费量级 1e-6 元）"
+  i=1
+  while [ $i -le 3 ]; do
+    printf 'sysops-lab free-tier probe %s %s\n' "$i" "$(date -u +%FT%TZ)" > "$ROOT/data/lab-$i.txt"
+    tccli cos PutObject --Bucket "$BUCKET" --Key "lab-$i.txt" \
+      --Body "sysops-lab free-tier probe $i" --region "$REGION" >/dev/null
+    ok "PutObject lab-$i.txt"
+    i=$((i+1))
+  done
+
+  say "3/6 制造一次"被拒"调用（这是收敛闭环的入口）"
+  if tccli cvm DescribeInstances --region "$REGION" >/dev/null 2>&1; then
+    bad "居然成功了 —— 说明这个子账号权限过大，先收敛再练"
+  else
+    ok "cvm:DescribeInstances 被拒（预期），云审计会记 UnauthorizedOperation"
+  fi
+fi
+
+say "4/6 等审计落库并导出（官方延迟 5–10 分钟，这里最多等 $WAIT_MAX 秒）"
+END=$(date +%s); START=$((END-7200))
+: > "$AUDIT"
+waited=0
+if [ "$DRY" = "1" ]; then
+  jq -c "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
+  ok "从夹具映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
+else
+  while [ "$waited" -lt "$WAIT_MAX" ]; do
+    TOKEN=""
+    while :; do
+      if [ -n "$TOKEN" ]; then
+        tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
+          --MaxResults 50 --NextToken "$TOKEN" --region "$REGION" > "$ROOT/data/.page.json" 2>/dev/null || break
+      else
+        tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
+          --MaxResults 50 --region "$REGION" > "$ROOT/data/.page.json" 2>/dev/null || break
+      fi
+      jq -c "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
+      TOKEN=$(jq -r '.NextToken // empty' "$ROOT/data/.page.json" 2>/dev/null || true)
+      [ -z "$TOKEN" ] && break
+    done
+    if grep -q '"cos"' "$AUDIT" 2>/dev/null; then
+      ok "已捕获 cos 事件，共 $(wc -l < "$AUDIT" | tr -d ' ') 条"
+      break
+    fi
+    printf '  … 还没有 cos 事件，等 60 秒（已等 %s 秒）\n' "$waited"
+    sleep 60; waited=$((waited+60))
+  done
+  [ "$waited" -ge "$WAIT_MAX" ] && bad "超时未捕获；多半是还没落库，用 --keep 后手工再导"
+fi
+
+say "5/6 倒推 + 门禁"
+python3 "$ROOT/05-automation/derive_policy.py" "$AUDIT" -o "$ROOT/data/derived-real.json"
+if python3 "$ROOT/05-automation/lint_cam.py" "$ROOT/data/derived-real.json" >/dev/null 2>&1; then
+  ok "反推策略零 critical，可进灰度"
+else
+  bad "反推结果仍被门禁拦住，看上面的 critical 行"
+fi
+
+say "6/6 费用自查（账单延迟 4 小时，别在这个页面下结论）"
+cat <<EOF
+  控制台：费用中心 → 账单详情 → 筛选 "对象存储 COS"
+  预期：本次实验金额 < 0.01 元，通常被新用户免费额度完全覆盖。
+  真正会咬人的不是这里，是忘了删的桶 / 忘了停的按量实例。
+EOF

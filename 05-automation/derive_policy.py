@@ -138,7 +138,7 @@ def report(policy: dict) -> None:
     st = policy["statement"]
     # 只读语句的特征是 resource == ["*"]（读接口不支持资源级授权）
     reads = next((s for s in st if s["resource"] == ["*"]), None)
-    writes = [s for s in st if len(s["action"]) == 1]
+    writes = [s for s in st if s["resource"] != ["*"]]
     print(f"动作：只读 {len(reads['action']) if reads else 0} 个，"
           f"写 {len(writes)} 个（各自绑定资源）")
     if reads:

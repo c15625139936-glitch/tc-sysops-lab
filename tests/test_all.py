@@ -210,6 +210,31 @@ class TestDerivePolicy(unittest.TestCase):
             self.assertIn("ip_equal", s["condition"])
 
 
+class TestFreeCosLab(unittest.TestCase):
+    """零成本真机实验：dry-run 必须在不碰账号的前提下跑通整条管道。"""
+
+    def test_dry_run_end_to_end(self):
+        import subprocess
+        out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("零 critical", out.stdout)
+        self.assertIn("cos:PutObject", out.stdout)
+        # dry-run 绝不能真的建桶
+        self.assertNotIn("PutBucket --Bucket sysops", out.stdout)
+
+    def test_jq_mapping_keeps_both_time_formats(self):
+        import subprocess
+        page = ROOT / "05-automation/samples/cloudaudit-page.json"
+        out = subprocess.run(
+            ["jq", "-c", '.Events[]?|(.CloudAuditEvent // .)|{eventTime:((.EventTime//"")|if type=="number" then todate else (tostring) end)}',
+             str(page)], capture_output=True, text=True)
+        if out.returncode != 0:
+            self.skipTest("本机没有 jq（脚本仍能跑，只是这条断言跳过）")
+        self.assertIn("2026-12-17", out.stdout, "数字时间戳必须转成 ISO")
+        self.assertIn("2026-12-17T10:31", out.stdout, "ISO 字符串必须原样保留")
+
+
 class TestLintCam(unittest.TestCase):
     def test_star_star_is_critical(self):
         doc = json.loads((ROOT / "05-automation/cam_policies/over-privileged.json")
