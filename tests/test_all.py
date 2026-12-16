@@ -232,6 +232,14 @@ class TestFreeCosLab(unittest.TestCase):
         # dry-run 绝不能真的建桶
         self.assertNotIn("PutBucket --Bucket sysops", out.stdout)
 
+    def test_uses_real_tccli_cos_subcommands(self):
+        """tccli 3.1.x 的 cos 是 coscmd 风格子命令，没有 PutObject/PutBucket 这种 API 名。"""
+        body = (ROOT / "05-automation/free_cos_lab.sh").read_text()
+        for bad in ("cos PutBucket", "cos PutObject", "cos DeleteObject", "cos DeleteBucket"):
+            self.assertNotIn(bad, body, f"用了不存在的子命令：{bad}")
+        for good in ("cos create_bucket", "cos upload", "cos delete_bucket"):
+            self.assertIn(good, body)
+
     def test_jq_mapping_keeps_both_time_formats(self):
         import subprocess
         page = ROOT / "05-automation/samples/cloudaudit-page.json"

@@ -60,19 +60,19 @@ bad() { printf '  \033[31m✗\033[0m %s\n' "$1"; }
 
 cleanup() {
   if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ]; then
-    [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos DeleteBucket --Bucket %s --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
+    [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos delete_bucket --bucket %s --force --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
     return 0
   fi
   say "清理（这一步才是「不花钱」的关键）"
   for f in lab-1.txt lab-2.txt lab-3.txt; do
-    tccli cos DeleteObject --Bucket "$BUCKET" --Key "$f" --region "$REGION" >/dev/null 2>&1 \
+    tccli cos delete --bucket "$BUCKET" --cos_key "$f" --region "$REGION" >/dev/null 2>&1 \
       && ok "删除对象 $f" || true
   done
-  if tccli cos DeleteBucket --Bucket "$BUCKET" --region "$REGION" >/dev/null 2>&1; then
+  if tccli cos delete_bucket --bucket "$BUCKET" --force --region "$REGION" >/dev/null 2>&1; then
     ok "删除桶 $BUCKET"
     rm -f "$BUCKET_FILE"
   else
-    bad "删除桶失败（可能有未清对象/版本控制）。手动清：tccli cos DeleteBucket --Bucket $BUCKET --region $REGION"
+    bad "删除桶失败。手动清：tccli cos delete_bucket --bucket ${BUCKET} --force --region ${REGION}"
   fi
 }
 trap cleanup EXIT INT TERM
@@ -98,13 +98,19 @@ else
   say "1/6 建桶（私有读写，不开版本控制、不开静态网站）"
   APPID=${LAB_APPID:-}
   if [ -z "$APPID" ]; then
-    APPID=$(tccli sts GetCallerIdentity --region "$REGION" 2>/dev/null | jq -r '.AccountId // empty')
+    # GetCallerIdentity 的 AccountId 是主账号 UIN，不是 APPID，别拿它拼桶名。
+    # list_buckets 的输出格式随版本变（表/JSON），用正则从桶名尾巴里抠 APPID 最稳。
+    APPID=$(tccli cos list_buckets --region "$REGION" 2>/dev/null \
+            | grep -o '[a-z0-9-]*-[0-9]\{8,\}' | head -1 | sed 's/.*-//')
   fi
-  [ -n "$APPID" ] || { bad "拿不到 APPID；export LAB_APPID=125xxxxxxxx 再跑"; exit 1; }
+  case "$APPID" in ''|*[!0-9]*) APPID="" ;; esac
+  [ -n "$APPID" ] || {
+    bad "拿不到 APPID。账号中心 → 账号信息 → APPID，然后："
+    printf '      export LAB_APPID=<那串数字>\n'; exit 1; }
   RAND=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
   BUCKET="sysops-lab-$STAMP-$RAND-$APPID"   # COS 桶名规则：小写字母/数字/-，且必须以 -APPID 结尾
   ok "桶名 ${BUCKET}（APPID=${APPID}）"
-  tccli cos PutBucket --Bucket "$BUCKET" --ACL private --region "$REGION" >/dev/null
+  tccli cos create_bucket --bucket "$BUCKET" --acl private --region "$REGION" >/dev/null
   printf '%s' "$BUCKET" > "$BUCKET_FILE"
   ok "桶 ${BUCKET}（名已记在 data/.cos-lab-bucket，便于事后核对）"
 
@@ -112,8 +118,8 @@ else
   i=1
   while [ $i -le 3 ]; do
     printf 'sysops-lab free-tier probe %s %s\n' "$i" "$(date -u +%FT%TZ)" > "$ROOT/data/lab-$i.txt"
-    tccli cos PutObject --Bucket "$BUCKET" --Key "lab-$i.txt" \
-      --Body "sysops-lab free-tier probe $i" --region "$REGION" >/dev/null
+    tccli cos upload --bucket "$BUCKET" --local_path "$ROOT/data/lab-$i.txt" \
+      --cos_key "lab-$i.txt" --region "$REGION" >/dev/null
     ok "PutObject lab-$i.txt"
     i=$((i+1))
   done
