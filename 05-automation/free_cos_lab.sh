@@ -59,6 +59,8 @@ ok()  { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 bad() { printf '  \033[31m✗\033[0m %s\n' "$1"; }
 
 cleanup() {
+  # 前置检查就挂了的话，账号里什么都没有，别去删不存在的桶
+  [ -n "$BUCKET" ] || return 0
   if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ]; then
     [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos delete_bucket --bucket %s --force --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
     return 0
@@ -68,17 +70,21 @@ cleanup() {
     tccli cos delete --bucket "$BUCKET" --cos_key "$f" --region "$REGION" >/dev/null 2>&1 \
       && ok "删除对象 $f" || true
   done
-  if tccli cos delete_bucket --bucket "$BUCKET" --force --region "$REGION" >/dev/null 2>&1; then
+  if tccli cos delete_bucket --bucket "$BUCKET" --force --region "$REGION" >/dev/null 2>/tmp/lab.del; then
     ok "删除桶 $BUCKET"
     rm -f "$BUCKET_FILE"
   else
-    bad "删除桶失败。手动清：tccli cos delete_bucket --bucket ${BUCKET} --force --region ${REGION}"
+    bad "删除桶失败，原因："
+    sed 's/^/      /' /tmp/lab.del | head -3
+    printf '      残留对象：tccli cos list --bucket %s --region %s\n' "$BUCKET" "$REGION"
+    printf '      手动清桶：tccli cos delete_bucket --bucket %s --force --region %s\n' "$BUCKET" "$REGION"
   fi
 }
 trap cleanup EXIT INT TERM
 
 say "0/6 前置检查"
 mkdir -p "$ROOT/data"
+AUDIT_ARGS=""
 if [ "$DRY" = "1" ]; then
   ok "dry-run：跳过账号与网络，直接用夹具验证管道"
 else
@@ -88,6 +94,27 @@ else
   [ -n "${TENCENTCLOUD_SECRET_KEY:-}" ] || { bad "缺 TENCENTCLOUD_SECRET_KEY"; exit 1; }
   ok "密钥已就位：$(printf %.8s "$TENCENTCLOUD_SECRET_ID")…（子账号？确认一下）"
   ok "地域 $REGION"
+
+  # 审计身份可以独立：真实环境里"干活的账号"通常没有读审计的权限。
+  AUDIT_ARGS=""
+  if [ -n "${LAB_AUDIT_SECRET_ID:-}" ]; then
+    AUDIT_ARGS="--secretId $LAB_AUDIT_SECRET_ID --secretKey $LAB_AUDIT_SECRET_KEY"
+    ok "审计用独立身份：$(printf %.8s "$LAB_AUDIT_SECRET_ID")…"
+  else
+    ok "审计沿用当前身份（若它没有 cloudaudit:LookUpEvents，第 4 步会拉空）"
+  fi
+
+  # 提前探一次，别等 12 分钟才发现没权限
+  P_START=$(($(date +%s)-600)); P_END=$(date +%s)
+  if ! tccli cloudaudit LookUpEvents --StartTime "$P_START" --EndTime "$P_END" \
+        --MaxResults 1 --region "$REGION" $AUDIT_ARGS >/dev/null 2>/tmp/lab.probe; then
+    bad "审计接口不通，现在停下比等 12 分钟好："
+    sed 's/^/      /' /tmp/lab.probe | head -3
+    bad "若是 UnauthorizedOperation/AuthFailure：给当前身份补 cloudaudit:LookUpEvents，"
+    printf '      或用主账号拉审计：export LAB_AUDIT_SECRET_ID=... LAB_AUDIT_SECRET_KEY=...\n'
+    exit 1
+  fi
+  ok "审计接口可用"
 fi
 
 if [ "$DRY" = "1" ]; then
@@ -145,10 +172,12 @@ else
     while :; do
       if [ -n "$TOKEN" ]; then
         tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
-          --MaxResults 50 --NextToken "$TOKEN" --region "$REGION" > "$ROOT/data/.page.json" 2>/dev/null || break
+          --MaxResults 50 --NextToken "$TOKEN" --region "$REGION" $AUDIT_ARGS \
+          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
       else
         tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
-          --MaxResults 50 --region "$REGION" > "$ROOT/data/.page.json" 2>/dev/null || break
+          --MaxResults 50 --region "$REGION" $AUDIT_ARGS \
+          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
       fi
       jq -c "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT" 2>/dev/null || true
       TOKEN=$(jq -r '.NextToken // empty' "$ROOT/data/.page.json" 2>/dev/null || true)
