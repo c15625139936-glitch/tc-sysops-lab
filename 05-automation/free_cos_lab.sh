@@ -183,6 +183,15 @@ else
   fi
 fi
 
+# 翻页失败分两种：NextToken 越界（本页拿到就够，继续）vs 其他（权限/网络，说清楚再停）
+note_page_err() {
+  if grep -q "NextToken" /tmp/lab.err 2>/dev/null; then
+    printf '  · 翻页被拒（NextToken 越界），本页已入账，用已抓到的继续\n'
+  else
+    sed 's/^/      /' /tmp/lab.err | head -3
+  fi
+}
+
 say "4/6 等审计落库并导出（官方延迟 5–10 分钟，这里最多等 $WAIT_MAX 秒）"
 END=$(date +%s); START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧账
 : > "$AUDIT"
@@ -198,11 +207,11 @@ else
       if [ -n "$TOKEN" ]; then
         tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
           --MaxResults 50 --NextToken "$TOKEN" --region "$REGION" $AUDIT_ARGS \
-          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
+          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { note_page_err; break; }
       else
         tccli cloudaudit LookUpEvents --StartTime "$START" --EndTime "$END" \
           --MaxResults 50 --region "$REGION" $AUDIT_ARGS \
-          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { cat /tmp/lab.err | sed 's/^/      /' | head -3; break; }
+          > "$ROOT/data/.page.json" 2>/tmp/lab.err || { note_page_err; break; }
       fi
       if [ "$DEBUG_MAP" = "1" ] && [ ! -s "$AUDIT" ]; then
         printf '  [debug] 原始首条：%s\n' "$(jq -c '.Events[0] | {EventName, EventSource, Resources, ErrorCode, EventTime}' "$ROOT/data/.page.json" 2>/dev/null | cut -c1-300)"
