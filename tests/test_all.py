@@ -101,9 +101,15 @@ class TestDesensitize(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td, "bad.log")
             bad.write_text("uid=1 mobile=13812348000\n", encoding="utf-8")
-            # 先正常脱敏一次，应成功
-            rc = desens.main([str(bad), "-o", str(Path(td, "ok.log"))])
+            # 先正常脱敏一次，应成功（顺手把它的输出收走：in-process 调用会把
+            # summary 打到 stdout，缓冲到进程退出才 flush，导致 `| tail -3` 看到的
+            # 不是 unittest 的结论，而是一段脱敏报告）
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = desens.main([str(bad), "-o", str(Path(td, "ok.log"))])
             self.assertEqual(rc, 0)
+            self.assertIn("命中", buf.getvalue(), "脱敏报告应该说明命中多少处")
 
 
 class TestSlowLog(unittest.TestCase):
