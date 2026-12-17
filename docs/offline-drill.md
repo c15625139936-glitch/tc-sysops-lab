@@ -188,3 +188,27 @@ python3 05-automation/lint_cam.py data/derived-real.json; echo "exit=$?"
 | 想跑真机实验 | 账户需可写入（欠费会报 `UnavailableForLegalReasons ... arrears`） |
 
 全套一起跑：`sh scripts/run_all.sh`（应 11 PASS / 0 FAIL）。
+
+---
+
+## 跑通记录（2026-12-17，macOS / 离线 / 余额为零）
+
+全部 8 段在 MacBook Air 上以 `sh`（bash 3.2 POSIX）跑通，未产生任何云上调用：
+
+| 段 | 关键数字 | 状态 |
+|---|---|---|
+| 0 | `Ran 39 tests` / `OK` | ✅ |
+| 1-2 | 健康 `exit=0`、三窗静默；故障 `exit=1`，1h/5m 91.1→184.2 page | ✅ |
+| 3 | 命中 13 处 / 15 行 / 泄漏 0 / 二次新增 0 | ✅ |
+| 4 | 948 条→4 指纹；total 首 900 次 202.2s 75.8%，max 首 3 次 24.7s 9.3% | ✅ |
+| 5 | 5 error / 5 warn，`exit=1`（门禁按退出码判，不要 grep 计数） | ✅ |
+| 6 | critical 2（`cam:PassRole` / `*:*`），`exit=1` | ✅ |
+| 7 | 0 error / 2 warn（明文 `db_password`、backend 被注释） | ✅ |
+| 8 | 映射 3 条→去重 2 条；写段仅 `cos:PutBucket`→桶级 qcs；复检 critical 0 | ✅ |
+
+**已踩过的两个环境坑（跨平台复现时先看这里）：**
+
+1. 变量后面紧跟中文时必须写成 `${VAR}`。bash 3.2 在 C locale 下会把多字节字节吃进变量名，
+   `set -u` 下直接报 `VAR: unbound variable`——同一个脚本在 Linux 上是好的。
+2. 产物要当成一次性文件：每轮开头 `rm -f data/derived-real.json`。否则某一步静默失败时，
+   测试会读到上一次的旧文件，把旧结果当新结果（症状是断言里出现本次输入根本没有的动作）。
