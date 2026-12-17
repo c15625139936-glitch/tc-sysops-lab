@@ -447,6 +447,11 @@ esac
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out[-800:])
             self.assertFalse((td / "called.log").exists(), "回放模式不该调用 tccli")
+            # 先确认映射本身是对的，再看策略——否则读到的可能是上一次留下的旧文件
+            self.assertIn("映射出 3 条事件", out, out[-800:])
+            mapped = (ROOT / "data/audit-real.jsonl").read_text().strip().splitlines()
+            # 3 条映射出来，其中 LookUpEvents 是工具自己的调用，去重阶段会被剔掉 → 剩 2 条
+            self.assertEqual(len(mapped), 2, f"回放事件没进管道：{out[-500:]}")
             pol = json.loads((ROOT / "data/derived-real.json").read_text())
             acts = [a for s in pol["statement"] for a in s["action"]]
             self.assertIn("cos:PutBucket", acts)

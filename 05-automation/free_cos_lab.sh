@@ -141,6 +141,7 @@ cos_or_fail() {
   return 0
 }
 
+rm -f "$ROOT/data/derived-real.json"   # 防止读到上一次的产物，把旧结果当成这次的结果
 say "0/6 前置检查"
 mkdir -p "$ROOT/data"
 AUDIT_ARGS=""
@@ -265,8 +266,21 @@ START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧�
 waited=0
 [ "$DRY" = "1" ] && SINCE=0
 if [ "$DRY" = "1" ] || [ -n "$REPLAY" ]; then
-  jq -c --arg user "$USER_FILTER" --argjson since "$SINCE" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
-  ok "从$( [ -n "$REPLAY" ] && echo 回放 || echo 夹具 )映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
+  if ! jq -c --arg user "$USER_FILTER" --argjson since "$SINCE" "$JQ_MAP" \
+        "$ROOT/data/.page.json" >> "$AUDIT" 2>/tmp/lab.map.err; then
+    bad "映射失败（jq 报错）："
+    sed 's/^/      /' /tmp/lab.map.err | head -5
+    exit 1
+  fi
+  n=$(wc -l < "$AUDIT" | tr -d ' ')
+  ok "从$( [ -n "$REPLAY" ] && echo 回放 || echo 夹具 )映射出 ${n} 条事件"
+  if [ "$n" = "0" ]; then
+    bad "一条都没映射出来：要么 page.json 结构不对，要么 --user 过滤掉了所有身份"
+    printf '      原始事件数：%s，身份分布：%s\n' \
+      "$(jq '.Events | length' "$ROOT/data/.page.json" 2>/dev/null || echo '?')" \
+      "$(jq -r '[.Events[]? | (.Username // "(空)")] | group_by(.) | map("\(.[0])×\(length)") | join(", ")' "$ROOT/data/.page.json" 2>/dev/null || echo '?')"
+    exit 1
+  fi
 else
   while [ "$waited" -lt "$WAIT_MAX" ]; do
     END=$(date +%s)      # 必须每轮重算：审计是延迟落库的，冻结的 END 会把后到的事件挡在窗口外
