@@ -133,7 +133,7 @@ cos_or_fail() {
       esac
       return 1 ;;
   esac
-  [ "$_rc" -eq 0 ] || { bad "$_what 失败（rc=$_rc）"; printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1; }
+  [ "$_rc" -eq 0 ] || { bad "$_what 失败（rc=${_rc}）"; printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1; }
   case "$_out" in
     *"OK num: 0"*) bad "$_what 失败：输出里 OK num 是 0，一个对象都没传上去"
       printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1 ;;
@@ -148,7 +148,7 @@ AUDIT_ARGS=""
 [ "$DRY" = "1" ] && SINCE=0
 if [ -n "$REPLAY" ]; then
   [ -f "$REPLAY" ] || { bad "回放文件不存在：$REPLAY"; exit 1; }
-  ok "回放模式：$REPLAY（不碰账号、不联网、不需要密钥）"
+  ok "回放模式：${REPLAY}（不碰账号、不联网、不需要密钥）"
 elif [ "$DRY" = "1" ]; then
   ok "dry-run：跳过账号与网络，直接用夹具验证管道"
 else
