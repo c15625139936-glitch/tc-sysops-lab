@@ -121,6 +121,12 @@ cos_or_fail() {
     *FinishWithError*|*"err "[1-9]*|*Error:*)
       bad "$_what 失败"
       printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'
+      case "$_out" in
+        *arrears*|*"欠费"*|*UnavailableForLegalReasons*)
+          printf '      → 账号欠费（arrears）。这个脚本一行都跑不动，跟权限无关：\n'
+          printf '        费用中心 → 充值/结清欠款，然后原命令重跑即可。\n'
+          printf '        顺带看一眼账单明细：本实验只值 1e-6 元，欠费多半是别的按量资源在跑。\n' ;;
+      esac
       return 1 ;;
   esac
   [ "$_rc" -eq 0 ] || { bad "$_what 失败（rc=$_rc）"; printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1; }
@@ -219,7 +225,7 @@ else
     cos_or_fail "PutObject lab-$i.txt" \
       tccli cos upload --bucket "$BUCKET" --local_path "$ROOT/data/lab-$i.txt" \
       --cos_key "lab-$i.txt" --region "$REGION" \
-      || { bad "上传都失败就别等审计了：先解决权限（cos:PutObject）再重跑，桶留着用 --keep 复用"; exit 1; }
+      || { bad "上传失败就不用等审计了：先解决上面那条报错（欠费→充值；权限→补策略），再重跑"; exit 1; }
     ok "PutObject lab-$i.txt（已确认落盘）"
     i=$((i+1))
   done
