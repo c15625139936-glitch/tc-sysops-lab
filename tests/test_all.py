@@ -228,7 +228,7 @@ class TestFreeCosLab(unittest.TestCase):
         import subprocess
         fixture = json.loads((ROOT / "05-automation/samples/cloudaudit-page.json").read_text())
         subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, errors="replace", timeout=120)
         out = (ROOT / "data/audit-real.jsonl").read_text().strip().splitlines()
         self.assertEqual(len(out), len(fixture["Events"]),
                          f"夹具 {len(fixture['Events'])} 条，只映射出 {len(out)} 条")
@@ -279,7 +279,7 @@ esac
             for k in ("TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY"):
                 env[k] = "dummy"
             r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--user", "lionc"],
-                               capture_output=True, text=True, timeout=180, env=env)
+                               capture_output=True, text=True, errors="replace", timeout=180, env=env)
             out = r.stdout + r.stderr
             self.assertIn("已捕获 cos 事件", out, out[-800:])
             lines = [json.loads(l) for l in
@@ -310,7 +310,7 @@ esac
                        LAB_REGION="ap-guangzhou",
                        TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
             subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh")],
-                           capture_output=True, text=True, timeout=180, env=env)
+                           capture_output=True, text=True, errors="replace", timeout=180, env=env)
             ends = [int(m) for m in re.findall(r"--EndTime (\d+)", (td / "calls.log").read_text())]
             self.assertGreaterEqual(len(ends), 2, "只轮询了一次，测不出窗口是否前进")
             self.assertGreater(ends[-1], ends[0], f"END 冻结在 {ends[0]}，后落库的事件永远抓不到：{ends}")
@@ -333,7 +333,7 @@ esac
                        LAB_APPID="1312833792", LAB_REGION="ap-guangzhou",
                        TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
             r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--probe"],
-                               capture_output=True, text=True, timeout=60, env=env)
+                               capture_output=True, text=True, errors="replace", timeout=60, env=env)
             self.assertIn("PutObject", r.stdout)
             self.assertIn("lionc", r.stdout)
             self.assertIn("合计 1 条", r.stdout)
@@ -352,7 +352,7 @@ esac
             jq.write_text(m.group(1) + "\n  }")
             r = subprocess.run(["jq", "-c", "--arg", "user", "", "--argjson", "since", "0",
                                 "-f", str(jq), str(ROOT / "05-automation/samples/cloudaudit-edge-cases.json")],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, errors="replace")
             self.assertEqual(r.returncode, 0, r.stderr)
             out = [json.loads(l) for l in r.stdout.strip().splitlines()]
         self.assertEqual(len(out), 4, f"4 条边界事件必须全部映射出来：{out}")
@@ -391,7 +391,7 @@ esac
                        LAB_APPID="1312833792", LAB_REGION="ap-guangzhou", LAB_WAIT="5",
                        TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
             r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh")],
-                               capture_output=True, text=True, timeout=120, env=env)
+                               capture_output=True, text=True, errors="replace", timeout=120, env=env)
             out = r.stdout + r.stderr
             self.assertNotEqual(r.returncode, 0, "上传失败还返回 0")
             self.assertNotIn("✓ PutObject", out, "上传失败却打了 ✓")
@@ -416,7 +416,7 @@ esac
                        LAB_APPID="1312833792", LAB_REGION="ap-guangzhou", LAB_WAIT="5",
                        TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
             r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh")],
-                               capture_output=True, text=True, timeout=120, env=env)
+                               capture_output=True, text=True, errors="replace", timeout=120, env=env)
             out = r.stdout + r.stderr
             self.assertIn("账号欠费", out)
             self.assertIn("充值", out)
@@ -432,12 +432,12 @@ esac
             stub.write_text('#!/bin/sh\necho "called $@" >> "%s"\nexit 1\n' % (td / "called.log"))
             stub.chmod(0o755)
             env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
-                       LAB_REGION="ap-guangzhou",
+                       LAB_REGION="ap-guangzhou", PYTHONIOENCODING="utf-8",
                        TENCENTCLOUD_SECRET_ID="", TENCENTCLOUD_SECRET_KEY="")
             r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"),
                                 "--replay", str(ROOT / "05-automation/samples/real-20261217.json"),
                                 "--user", "lionc"],
-                               capture_output=True, text=True, timeout=120, env=env)
+                               capture_output=True, text=True, errors="replace", timeout=120, env=env)
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out[-800:])
             self.assertFalse((td / "called.log").exists(), "回放模式不该调用 tccli")
@@ -450,7 +450,7 @@ esac
     def test_dry_run_end_to_end(self):
         import subprocess
         out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, errors="replace", timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("零 critical", out.stdout)
         self.assertIn("cos:PutObject", out.stdout)
