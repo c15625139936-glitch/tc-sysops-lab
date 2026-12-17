@@ -16,7 +16,7 @@ expect_fail() { name="$1"; shift; if "$@" >/tmp/qa.$$ 2>&1; then
     printf '  \033[31m✗ FAIL\033[0m %s（本该被拦住却通过了）\n' "$name"; FAIL=$((FAIL+1))
   else printf '  \033[32m✓ PASS\033[0m %s\n' "$name"; PASS=$((PASS+1)); fi; }
 
-line "0/8 单元测试（19 个断言）"
+line "0/8 单元测试"
 expect_zero "tests/test_all.py" $PY tests/test_all.py
 
 line "1/8 SLO：健康时必须静默"
