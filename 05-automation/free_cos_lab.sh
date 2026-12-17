@@ -11,6 +11,8 @@
 #   sh 05-automation/free_cos_lab.sh --dry-run     # 不碰账号，先验证整条管道通不通
 #   sh 05-automation/free_cos_lab.sh               # 真跑，结束自动删桶
 #   sh 05-automation/free_cos_lab.sh --keep        # 保留桶和对象（调试用，记得自己删）
+#   sh 05-automation/free_cos_lab.sh --replay data/.page.json
+#                                                 # 离线：拿真实审计响应回放 4-6 段，不碰账号、不欠费也能练
 #
 # 前置：装 tccli，且用「只有 COS 权限的子账号」密钥
 #   pipx install tccli   # 或 pip install tccli
@@ -27,6 +29,7 @@ KEEP=0
 USER_FILTER=""
 DEBUG_MAP=0
 PROBE=0
+REPLAY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
     --user) shift; USER_FILTER=$1 ;;          # 只看某个身份的事件，默认全部
     --debug-map) DEBUG_MAP=1 ;;               # 打印第一条原始事件，排查字段对不上
     --probe) PROBE=1 ;;                       # 只查审计、不碰账号：看最近 30 分钟有什么
+    --replay) shift; REPLAY=${1:-} ;;         # 离线回放：拿真实抓过的 page.json 走完 4-6 段
     *) echo "未知参数：$1"; exit 2 ;;
   esac
   shift
@@ -93,7 +97,7 @@ bad() { printf '  \033[31m✗\033[0m %s\n' "$1"; }
 cleanup() {
   # 前置检查就挂了的话，账号里什么都没有，别去删不存在的桶
   [ -n "$BUCKET" ] || return 0
-  if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ]; then
+  if [ "$KEEP" = "1" ] || [ "$DRY" = "1" ] || [ -n "$REPLAY" ]; then
     [ "$KEEP" = "1" ] && printf '\n  ⚠ 保留了桶 %s，用完请执行：\n    tccli cos delete_bucket --bucket %s --force true --region %s\n' "$BUCKET" "$BUCKET" "$REGION"
     return 0
   fi
@@ -141,7 +145,10 @@ say "0/6 前置检查"
 mkdir -p "$ROOT/data"
 AUDIT_ARGS=""
 [ "$DRY" = "1" ] && SINCE=0
-if [ "$DRY" = "1" ]; then
+if [ -n "$REPLAY" ]; then
+  [ -f "$REPLAY" ] || { bad "回放文件不存在：$REPLAY"; exit 1; }
+  ok "回放模式：$REPLAY（不碰账号、不联网、不需要密钥）"
+elif [ "$DRY" = "1" ]; then
   ok "dry-run：跳过账号与网络，直接用夹具验证管道"
 else
   command -v tccli >/dev/null 2>&1 || { bad "没装 tccli（brew 没这个 formula）：brew install pipx && pipx install tccli"; exit 1; }
@@ -192,7 +199,12 @@ fi
 
 
 [ "$DRY" = "1" ] && SINCE=0
-if [ "$DRY" = "1" ]; then
+if [ -n "$REPLAY" ]; then
+  say "1-3/6 建桶 / 上传 / 越权探测 —— 回放模式跳过"
+  ok "用的是已经发生的真实调用，直接进第 4 段映射"
+  SINCE=0
+  cp "$REPLAY" "$ROOT/data/.page.json"
+elif [ "$DRY" = "1" ]; then
   say "1-3/6 建桶 / 上传 / 越权探测 —— dry-run 跳过"
   ok "真实执行时会 PutBucket → PutObject×3 → 一次 cvm:DescribeInstances（应被拒，制造拒绝事件）"
   cp "$ROOT/05-automation/samples/cloudaudit-page.json" "$ROOT/data/.page.json"
@@ -252,9 +264,9 @@ START=$((RUN_START-120))   # 往回 120 秒容时钟偏差，再早的都是旧�
 : > "$AUDIT"
 waited=0
 [ "$DRY" = "1" ] && SINCE=0
-if [ "$DRY" = "1" ]; then
+if [ "$DRY" = "1" ] || [ -n "$REPLAY" ]; then
   jq -c --arg user "$USER_FILTER" --argjson since "$SINCE" "$JQ_MAP" "$ROOT/data/.page.json" >> "$AUDIT"
-  ok "从夹具映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
+  ok "从$( [ -n "$REPLAY" ] && echo 回放 || echo 夹具 )映射出 $(wc -l < "$AUDIT" | tr -d ' ') 条事件"
 else
   while [ "$waited" -lt "$WAIT_MAX" ]; do
     END=$(date +%s)      # 必须每轮重算：审计是延迟落库的，冻结的 END 会把后到的事件挡在窗口外
@@ -305,10 +317,10 @@ if [ -s "$AUDIT" ]; then
     && mv "$AUDIT.dedup" "$AUDIT"
   ok "去重后 ${USER_FILTER:-全部身份} 共 $(wc -l < "$AUDIT" | tr -d ' ') 条"
   if ! grep -q '"eventName":"PutObject"' "$AUDIT" 2>/dev/null; then
-    printf '  ⚠ 有 cos 事件，但没有一条 PutObject。这不是延迟——\n'
-    printf '    COS 的对象级操作（PutObject/GetObject）属于「数据事件」，\n'
-    printf '    云审计默认只记「管理事件」（PutBucket 这类），数据事件要单独开：\n'
-    printf '    云审计 → 跟踪集 → 编辑 → 数据事件 → 勾选 COS 存储桶 → 保存，然后重跑。\n'
+    printf '  ⚠ 有 cos 事件，但没有一条 PutObject。两种可能，别急着下结论：\n'
+    printf '    1) 上传根本没成功（看第 2 段是不是真的落盘了）；\n'
+    printf '    2) 对象级操作不在默认事件历史里，需要在跟踪集里开「数据事件」并指定桶。\n'
+    printf '    先排 1 再谈 2 —— 上传失败时"审计里没有 PutObject"什么都证明不了。\n'
   fi
   UNK=$(jq -r 'select(.eventSource=="unknown") | .eventName' "$AUDIT" 2>/dev/null | sort -u | tr '\n' ' ')
   [ -n "$UNK" ] && printf '  ⚠ 这些事件认不出服务名（事件里的 EventSource 是空的）：%s\n    加 --debug-map 重跑，把 [debug] 那行贴出来即可定位\n' "$UNK"

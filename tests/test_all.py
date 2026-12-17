@@ -421,6 +421,32 @@ esac
             self.assertIn("账号欠费", out)
             self.assertIn("充值", out)
 
+    def test_replay_mode_needs_no_cloud(self):
+        """不充值也要能继续：--replay 拿真实审计响应回放 4-6 段，全程不碰 tccli。"""
+        import os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            # 放一个"被调用就会留痕"的 tccli：回放模式下一行云接口都不该调用
+            (td / "fakebin").mkdir()
+            stub = td / "fakebin/tccli"
+            stub.write_text('#!/bin/sh\necho "called $@" >> "%s"\nexit 1\n' % (td / "called.log"))
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
+                       LAB_REGION="ap-guangzhou",
+                       TENCENTCLOUD_SECRET_ID="", TENCENTCLOUD_SECRET_KEY="")
+            r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"),
+                                "--replay", str(ROOT / "05-automation/samples/real-20261217.json"),
+                                "--user", "lionc"],
+                               capture_output=True, text=True, timeout=120, env=env)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 0, out[-800:])
+            self.assertFalse((td / "called.log").exists(), "回放模式不该调用 tccli")
+            pol = json.loads((ROOT / "data/derived-real.json").read_text())
+            acts = [a for s in pol["statement"] for a in s["action"]]
+            self.assertIn("cos:PutBucket", acts)
+            self.assertFalse(any(a.startswith("unknown:") for a in acts),
+                             f"认不出服务名的事件不该进策略：{acts}")
+
     def test_dry_run_end_to_end(self):
         import subprocess
         out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],

@@ -1,0 +1,53 @@
+{
+ "Events": [
+  {
+   "Username": "lionc",
+   "EventTime": "1797478841",
+   "EventName": "PutBucket",
+   "EventSource": "/",
+   "ErrorCode": 0,
+   "ResourceRegion": "ap-guangzhou",
+   "CloudAuditEvent": "{\"actionType\": \"Write\", \"apiErrorMessage\": \"\"}",
+   "Resources": {
+    "ResourceName": "prefix//1312833792/sysops-lab-12171146-4e20b9-1312833792/"
+   }
+  },
+  {
+   "Username": "lionc",
+   "EventTime": "1797478901",
+   "EventName": "DescribeInstances",
+   "EventSource": "cvm.ap-guangzhou.api.tencentyun.com/",
+   "ErrorCode": 1,
+   "ResourceRegion": "ap-guangzhou",
+   "CloudAuditEvent": "{\"actionType\": \"Read\", \"apiErrorMessage\": \"UnauthorizedOperation\"}",
+   "Resources": {
+    "ResourceType": "cvm",
+    "ResourceName": "instance/*"
+   }
+  },
+  {
+   "Username": "lionc",
+   "EventTime": "1797478961",
+   "EventName": "LookUpEvents",
+   "EventSource": "cloudaudit.tencentcloudapi.com/",
+   "ErrorCode": 0,
+   "ResourceRegion": "ap-guangzhou",
+   "CloudAuditEvent": "{\"actionType\": \"Read\", \"apiErrorMessage\": \"\"}",
+   "Resources": {
+    "ResourceType": "cloudaudit"
+   }
+  },
+  {
+   "Username": "root",
+   "EventTime": "1797479021",
+   "EventName": "ListPolicies",
+   "EventSource": "cam.ap-guangzhou.api.tencentyun.com/",
+   "ErrorCode": 0,
+   "ResourceRegion": "ap-guangzhou",
+   "CloudAuditEvent": "{\"actionType\": \"Read\", \"apiErrorMessage\": \"\"}",
+   "Resources": {
+    "ResourceType": "cam"
+   }
+  }
+ ]
+}

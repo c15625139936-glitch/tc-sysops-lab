@@ -92,11 +92,15 @@ def derive(events: list[dict]) -> dict:
     write_res: dict[str, set[str]] = defaultdict(set)
     denied: list[dict] = []
     errored: list[dict] = []
+    unclassified: list[dict] = []
     escalation_seen: list[str] = []
 
     for ev in events:
         act = action_of(ev)
         if not act:
+            continue
+        if act.split(":", 1)[0] in ("unknown", ""):
+            unclassified.append({"action": act, "time": ev.get("eventTime", "")})
             continue
         code = str(ev.get("errorCode") or "").strip()
         # 只要这次调用报过错，它就不能用来证明"我需要这个权限"。
@@ -152,6 +156,7 @@ def derive(events: list[dict]) -> dict:
         "_denied": denied,
         "_errored": errored,
         "_escalation_seen": sorted(set(escalation_seen)),
+        "_unclassified": unclassified,
     }
 
 
@@ -177,6 +182,11 @@ def report(policy: dict) -> None:
         for d in policy["_denied"]:
             print(f"  {d['time'][:19]}  {d['action']} ｜ {d['code']}  {d['resource']}")
         print("  → 若这是 SOP 内该有的动作，补进策略；若是试探提权，按 Username 溯源到人。")
+    unc = policy.get("_unclassified") or []
+    if unc:
+        print(f"\n? 有 {len(unc)} 条事件认不出服务名，已剔除（不进策略）："
+              f"{', '.join(sorted({u['action'] for u in unc}))}")
+        print("  → 审计字段对不上，加 --debug-map 打印原始事件再定位。")
     business = policy.get("_errored") or []
     if business:
         kinds = {}

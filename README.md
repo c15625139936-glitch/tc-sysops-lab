@@ -170,6 +170,19 @@ sh 05-automation/free_cos_lab.sh              # 真跑：建桶 → 传 3 个 1K
 旧越权探测会一起被倒推进策略里——第一次真跑就踩了这个坑，`data/derived-real.json` 里混进了
 一张已经删掉的桶的 `cos:PutBucket`。
 
+#### 账号欠费 / 不想花钱时怎么继续
+
+真机实验只是"真实事件源"，不是项目主线。不充值也能把这条链走完：
+
+| 方式 | 命令 | 说明 |
+|---|---|---|
+| 离线回放 | `sh 05-automation/free_cos_lab.sh --replay 05-automation/samples/real-20261217.json` | 拿真实抓过的审计响应走完 4–6 段，不联网、不需要密钥、不产生任何费用 |
+| 纯夹具 | `sh 05-automation/free_cos_lab.sh --dry-run` | 字段更全的假数据，覆盖边界形状 |
+| 只读探测 | `sh 05-automation/free_cos_lab.sh --probe` | 只查最近 30 分钟审计，不建桶不写对象 |
+
+欠费状态下 COS 写操作会被直接拒：`Code: UnavailableForLegalReasons ... arrears`。
+注意**建桶仍可能成功**，所以"能建桶"不能用来判断账号是否正常。
+
 **tccli cos 有一个要命的习惯**：操作失败时退出码仍然是 0，只在 stdout 写一行
 `FinishWithError: ... OK num: 0(err 1)`。任何 `tccli cos ... && echo 成功` 的写法都是假的。
 脚本里统一走 `cos_or_fail`，看输出而不是看退出码——否则会出现"✓ PutObject"但其实一个字节都没上去，
