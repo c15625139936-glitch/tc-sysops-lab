@@ -366,6 +366,38 @@ esac
         self.assertEqual(cos[0]["resourceId"], "mybucket-1312833792",
                          "COS 策略要绑桶，不能绑成单个对象的 key")
 
+    def test_upload_failure_is_not_reported_as_success(self):
+        """tccli cos 失败也返回 0，只在输出里写 FinishWithError。
+
+        只判退出码会打出"✓ PutObject"而对象一个都没上去，后面的"没抓到 PutObject"
+        就会被误读成审计的问题。这条测试钉死：失败必须报错 + 非零退出。
+        """
+        import os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            (td / "fakebin").mkdir()
+            stub = td / "fakebin/tccli"
+            stub.write_text("""#!/bin/sh
+case "$1 $2" in
+  "cos create_bucket") echo "Succeed: Total num: 1, size: 0 B. OK num: 1" ;;
+  "cos upload") echo "FinishWithError: Total num: 1, size: 50 B. OK num: 0(err 1)"; exit 0 ;;
+  "cvm DescribeInstances") exit 255 ;;
+  "cloudaudit LookUpEvents") echo '{"Events": []}' ;;
+  *) exit 0 ;;
+esac
+""")
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{td/'fakebin'}:{os.environ['PATH']}",
+                       LAB_APPID="1312833792", LAB_REGION="ap-guangzhou", LAB_WAIT="5",
+                       TENCENTCLOUD_SECRET_ID="dummy", TENCENTCLOUD_SECRET_KEY="dummy")
+            r = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh")],
+                               capture_output=True, text=True, timeout=120, env=env)
+            out = r.stdout + r.stderr
+            self.assertNotEqual(r.returncode, 0, "上传失败还返回 0")
+            self.assertNotIn("✓ PutObject", out, "上传失败却打了 ✓")
+            self.assertIn("PutObject lab-1.txt 失败", out)
+            self.assertIn("OK num: 0", out, "要把 tccli 的原始输出打出来，否则又变成瞎猜")
+
     def test_dry_run_end_to_end(self):
         import subprocess
         out = subprocess.run(["sh", str(ROOT / "05-automation/free_cos_lab.sh"), "--dry-run"],

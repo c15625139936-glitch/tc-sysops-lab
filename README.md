@@ -170,6 +170,11 @@ sh 05-automation/free_cos_lab.sh              # 真跑：建桶 → 传 3 个 1K
 旧越权探测会一起被倒推进策略里——第一次真跑就踩了这个坑，`data/derived-real.json` 里混进了
 一张已经删掉的桶的 `cos:PutBucket`。
 
+**tccli cos 有一个要命的习惯**：操作失败时退出码仍然是 0，只在 stdout 写一行
+`FinishWithError: ... OK num: 0(err 1)`。任何 `tccli cos ... && echo 成功` 的写法都是假的。
+脚本里统一走 `cos_or_fail`，看输出而不是看退出码——否则会出现"✓ PutObject"但其实一个字节都没上去，
+紧接着"审计里没有 PutObject"就会被误判成审计的问题。
+
 **关于 cos:PutObject 抓不到**：CloudAudit 的事件历史记的是「管理事件」——建桶、删桶、改策略这类
 资源变更。COS 的对象级读写（PutObject/GetObject）是数据面操作，默认不进事件历史，得在跟踪集里
 单独开「数据事件」并指定桶。所以第一次真跑会看到"桶建了、对象传了，但倒推里只有 PutBucket"，

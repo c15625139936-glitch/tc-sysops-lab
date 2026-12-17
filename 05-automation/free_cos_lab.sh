@@ -99,20 +99,37 @@ cleanup() {
   fi
   say "清理（这一步才是「不花钱」的关键）"
   for f in lab-1.txt lab-2.txt lab-3.txt; do
-    tccli cos delete --bucket "$BUCKET" --cos_key "$f" --region "$REGION" >/dev/null 2>&1 \
+    cos_or_fail "删除对象 $f" tccli cos delete --bucket "$BUCKET" --cos_key "$f" --region "$REGION" \
       && ok "删除对象 $f" || true
   done
-  if tccli cos delete_bucket --bucket "$BUCKET" --force true --region "$REGION" >/dev/null 2>/tmp/lab.del; then
+  if cos_or_fail "删除桶 $BUCKET" tccli cos delete_bucket --bucket "$BUCKET" --force true --region "$REGION"; then
     ok "删除桶 $BUCKET"
     rm -f "$BUCKET_FILE"
   else
-    bad "删除桶失败，原因："
-    sed 's/^/      /' /tmp/lab.del | head -3
     printf '      残留对象：tccli cos list --bucket %s --region %s\n' "$BUCKET" "$REGION"
     printf '      手动清桶：tccli cos delete_bucket --bucket %s --force true --region %s\n' "$BUCKET" "$REGION"
   fi
 }
 trap cleanup EXIT INT TERM
+
+# tccli cos 的坑：操作失败时退出码也是 0，只在 stdout 写 FinishWithError / err N。
+# 只判 rc 会得到"✓ 成功"的假象，所以统一看输出。
+cos_or_fail() {
+  _what=$1; shift
+  _out=$("$@" 2>&1) && _rc=0 || _rc=$?
+  case "$_out" in
+    *FinishWithError*|*"err "[1-9]*|*Error:*)
+      bad "$_what 失败"
+      printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'
+      return 1 ;;
+  esac
+  [ "$_rc" -eq 0 ] || { bad "$_what 失败（rc=$_rc）"; printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1; }
+  case "$_out" in
+    *"OK num: 0"*) bad "$_what 失败：输出里 OK num 是 0，一个对象都没传上去"
+      printf '%s\n' "$_out" | tail -6 | sed 's/^/      /'; return 1 ;;
+  esac
+  return 0
+}
 
 say "0/6 前置检查"
 mkdir -p "$ROOT/data"
@@ -189,7 +206,9 @@ else
   RAND=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
   BUCKET="sysops-lab-$STAMP-$RAND-$APPID"   # COS 桶名规则：小写字母/数字/-，且必须以 -APPID 结尾
   ok "桶名 ${BUCKET}（APPID=${APPID}）"
-  tccli cos create_bucket --bucket "$BUCKET" --acl private --region "$REGION" >/dev/null
+  cos_or_fail "建桶 $BUCKET" \
+    tccli cos create_bucket --bucket "$BUCKET" --acl private --region "$REGION" \
+    || { rm -f "$BUCKET_FILE"; exit 1; }
   printf '%s' "$BUCKET" > "$BUCKET_FILE"
   ok "桶 ${BUCKET}（名已记在 data/.cos-lab-bucket，便于事后核对）"
 
@@ -197,9 +216,11 @@ else
   i=1
   while [ $i -le 3 ]; do
     printf 'sysops-lab free-tier probe %s %s\n' "$i" "$(date -u +%FT%TZ)" > "$ROOT/data/lab-$i.txt"
-    tccli cos upload --bucket "$BUCKET" --local_path "$ROOT/data/lab-$i.txt" \
-      --cos_key "lab-$i.txt" --region "$REGION" >/dev/null
-    ok "PutObject lab-$i.txt"
+    cos_or_fail "PutObject lab-$i.txt" \
+      tccli cos upload --bucket "$BUCKET" --local_path "$ROOT/data/lab-$i.txt" \
+      --cos_key "lab-$i.txt" --region "$REGION" \
+      || { bad "上传都失败就别等审计了：先解决权限（cos:PutObject）再重跑，桶留着用 --keep 复用"; exit 1; }
+    ok "PutObject lab-$i.txt（已确认落盘）"
     i=$((i+1))
   done
 
